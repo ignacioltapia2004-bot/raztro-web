@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Raztro">
+  <rect width="128" height="128" rx="28" fill="#151714"/>
+  <defs><clipPath id="territorio"><path d="M64 29 95 46 95 81 64 99 33 81 33 46Z"/></clipPath></defs>
+  <path fill="none" stroke="#CCFF00" stroke-opacity=".68" stroke-width="3" clip-path="url(#territorio)" d="M20 63 65 18M20 77l60-60M24 87l68-68M32 94l68-68M41 101l68-68m-59 73 65-65m-55 70 61-61"/>
+  <path fill="none" stroke="#CCFF00" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M81 38 64 29 33 46v35l31 18 31-18V53m-9 8 9-8 9 8"/>
+  <circle cx="81" cy="38" r="4" fill="#CCFF00"/>
+</svg>

@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "Raztro",
+  "short_name": "Raztro",
+  "description": "Cierra circuitos al correr y guarda tu territorio conquistado.",
+  "lang": "es-CL",
+  "start_url": "./#inicio",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#151714",
+  "theme_color": "#151714",
+  "icons": [
+    { "src": "icons/raztro-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/raztro-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/raztro.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

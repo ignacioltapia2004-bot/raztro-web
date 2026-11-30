@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; connect-src 'self' https://rzoaorucysyrivjyzhlh.supabase.co https://cdn.jsdelivr.net; img-src 'self' blob: data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#151714">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Raztro">
+  <meta name="description" content="Raztro registra tu carrera y convierte cada circuito cerrado en territorio.">
+  <title>Raztro</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/raztro.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="features.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <dialog id="warmup" class="panel page-panel raztro-dialog" aria-labelledby="warmup-title">
+    <h2 id="warmup-title">Calentamiento rápido (2 min)</h2>
+    <svg id="warmup-figure" class="raztro-exercise" viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <g class="body"><circle cx="63" cy="18" r="9"/><path d="M63 32 60 62M61 39l-20 13-12-3m32-10 19 6 11 13"/><g class="left"><path d="M60 62 45 81 41 96"/><path class="foot" d="M41 96h-13"/></g><path class="right" d="M60 62 74 80 81 100h13"/></g>
+    </svg>
+    <div class="panel-top"><strong id="warmup-exercise"></strong><strong id="warmup-time"></strong></div>
+    <progress id="warmup-progress" max="120" value="0" aria-label="Progreso del calentamiento"></progress>
+    <div class="pwa-actions"><button class="secondary-button" id="warmup-skip" type="button">Saltar calentamiento →</button><button class="quiet-button" id="warmup-cancel" type="button">Cancelar</button></div>
+  </dialog>
+  <dialog id="privacy" class="panel page-panel raztro-dialog" aria-labelledby="privacy-title">
+    <h2 id="privacy-title">Aviso de privacidad</h2>
+    <p class="page-note">Raztro usa ubicación precisa para medir carreras y calcular territorio. Tu historial y las rutas se guardan en este navegador y, si entras a tu cuenta, en Supabase. Tú eliges si compartes un resumen para el ranking. Los mapas de calles se solicitan a OpenStreetMap cuando los activas.</p>
+    <p class="page-note">En Configuración puedes borrar tus carreras, perfil, rutina y publicaciones. Si guardaste datos en una cuenta, entra en ella con conexión para borrar su copia.</p>
+    <div class="pwa-actions"><button class="secondary-button" id="privacy-accept" type="button">Aceptar y permitir ubicación</button><button class="quiet-button" id="privacy-close" type="button">Cerrar</button></div>
+  </dialog>
+  <dialog id="finish-summary" class="panel page-panel raztro-dialog" aria-labelledby="summary-title">
+    <h2 id="summary-title">Resumen de carrera</h2>
+    <dl class="rule-list" id="finish-metrics"></dl>
+    <p class="page-note" id="sticker-status" role="status"></p>
+    <div class="pwa-actions"><button class="secondary-button" id="sticker-save" type="button">Descargar Sticker PNG (Historias)</button><button class="quiet-button" id="sticker-share" type="button" hidden>Compartir PNG</button><button class="quiet-button" id="finish-close" type="button">Cerrar</button></div>
+  </dialog>
+  <dialog id="pocket" aria-label="Modo Bolsillo"><div>
+    <p class="clock" id="pocket-time">00:00</p><strong id="pocket-distance">0 m</strong>
+    <button class="quiet-button" id="pocket-unlock" type="button">Mantén para desbloquear</button>
+  </div></dialog>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Navegación de escritorio">
+      <a class="wordmark" href="#inicio" aria-label="Raztro, inicio">
+        <img src="icons/raztro.svg" alt="" width="38" height="38"><span>RAZTRO<span class="brand-dot">.</span></span>
+      </a>
+      <nav class="side-nav" aria-label="Secciones">
+        <a href="#inicio" data-nav="inicio"><span data-icon="home"></span><span>Inicio</span></a>
+        <a href="#plan" data-nav="plan"><span data-icon="calendar"></span><span>Mi plan</span></a>
+        <a href="#estadisticas" data-nav="estadisticas"><span data-icon="chart"></span><span>Progreso</span></a>
+        <a href="#ranking" data-nav="ranking"><span data-icon="trophy"></span><span>Ranking</span></a>
+      </nav>
+      <div class="sidebar-bottom">
+        <a class="account" href="#perfil" aria-label="Abrir perfil">
+          <span class="avatar" id="profile-avatar" aria-hidden="true">TÚ</span>
+          <span id="profile-name">Tu perfil</span><span data-icon="chevron"></span>
+        </a>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <a class="mobile-brand wordmark" href="#inicio" aria-label="Raztro, inicio">
+          <img src="icons/raztro.svg" alt="" width="33" height="33"><span>RAZTRO<span class="brand-dot">.</span></span>
+        </a>
+        <div class="topbar-tools">
+          <button class="icon-button install-shortcut" id="install-shortcut" type="button" aria-label="Instalar Raztro" hidden><span data-icon="download"></span></button>
+          <a class="icon-button" href="#configuracion" data-nav="configuracion" aria-label="Configuración"><span data-icon="settings"></span></a>
+        </div>
+      </header>
+
+      <p class="connection-status" id="connection-status" role="status" hidden>Sin conexión. El historial y la simulación siguen disponibles.</p>
+      <h1 id="page-title">Tu vuelta</h1>
+
+      <section class="home" data-view="inicio" aria-labelledby="page-title">
+        <section class="map-card" aria-label="Mapa de actividad">
+          <div class="map-window" id="map-window">
+            <div class="map-tiles" id="map-tiles" aria-hidden="true"></div>
+            <canvas id="map-canvas" aria-label="Mapa de la ubicación, ruta y territorios"></canvas>
+            <div class="map-place">
+              <span class="map-pin" data-icon="pin"></span><div><strong id="location-name">Temuco, Chile</strong><span id="location-detail">Mapa de referencia</span></div>
+            </div>
+            <div class="map-tools" aria-label="Controles del mapa">
+              <button type="button" id="recenter" aria-label="Centrar mapa" title="Centrar" data-icon="target"></button>
+              <details class="map-options" id="map-options">
+                <summary aria-label="Opciones del mapa" title="Opciones del mapa"><span data-icon="layers"></span></summary>
+                <div class="map-options-list">
+                  <button type="button" id="zoom-in" aria-label="Acercar mapa" data-icon="plus"></button>
+                  <button type="button" id="zoom-out" aria-label="Alejar mapa" data-icon="minus"></button>
+                  <button type="button" id="basemap" aria-label="Mostrar calles" aria-pressed="false"><span data-icon="layers"></span> Calles</button>
+                </div>
+              </details>
+            </div>
+            <div class="map-scale" id="map-scale"><span>200 m</span></div>
+            <a id="map-attribution" hidden href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
+          </div>
+        </section>
+
+        <div class="inspector">
+          <section class="panel activity-panel" aria-labelledby="activity-title">
+            <div class="panel-top"><h2 id="activity-title">Tu carrera</h2><span id="mode-status" class="status" data-tone="idle">Lista</span></div>
+            <div id="training-live" class="training-live" hidden>
+              <div><strong id="training-phase"></strong><span id="training-countdown"></span></div>
+              <progress id="training-progress" value="0" max="100" aria-label="Progreso de la sesión"></progress>
+              <small id="training-next"></small>
+            </div>
+            <p class="clock" id="run-time" aria-label="Tiempo de carrera">00:00</p>
+            <div class="run-metrics">
+              <div><span>Distancia</span><strong id="run-distance">0 m</strong></div>
+              <div><span id="run-return-label">Al inicio</span><strong id="run-return">—</strong></div>
+              <div><span>Kcal est.</span><strong id="run-calories">—</strong></div>
+            </div>
+            <div class="run-metrics" id="live-pace" hidden>
+              <div><span>Ritmo actual</span><strong id="pace-current">—</strong></div>
+              <div><span>Ritmo promedio</span><strong id="pace-average">—</strong></div>
+            </div>
+            <p id="run-feedback" class="run-feedback" role="status" hidden></p>
+            <button class="quiet-button view-zone" id="view-zone" type="button" hidden>Ver zona</button>
+            <button class="quiet-button" id="pocket-open" type="button" hidden>Modo Bolsillo</button>
+            <button class="quiet-button focus-metrics" id="focus-metrics" type="button" hidden>Ver solo métricas</button>
+            <details class="run-options" id="run-options">
+              <summary><span>Opciones de carrera</span><span data-icon="chevron"></span></summary>
+              <div class="mode-switch" role="group" aria-label="Modo de actividad">
+                <button type="button" aria-pressed="true" data-mode="gps">GPS real</button>
+                <button type="button" aria-pressed="false" data-mode="demo">Simulación</button>
+              </div>
+              <a id="calorie-setup" href="#perfil" class="plain-link">Agrega tu peso para estimar calorías <span data-icon="chevron"></span></a>
+              <div id="location-panel">
+                <div class="panel-top"><span>Señal GPS</span><span id="fix-badge" class="status" data-tone="idle">Inactiva</span></div>
+                <p class="page-note"><span id="fix-accuracy">—</span> <span id="fix-age"></span></p>
+                <p id="fix-message" class="fix-message" role="status" hidden></p>
+                <button class="quiet-button" id="locate" type="button"><span data-icon="target"></span><span id="locate-label">Mostrar mi ubicación</span></button>
+                <a class="location-link" id="location-tab" href="./#inicio" target="_blank" rel="noopener" hidden>Abrir en otra pestaña</a>
+              </div>
+            </details>
+          </section>
+          <section class="panel territory-panel" aria-labelledby="territory-title">
+            <div class="panel-top"><h2 id="territory-title">Tu territorio</h2><a class="plain-link" href="#ranking">Ranking <span data-icon="chevron"></span></a></div>
+            <div class="territory-metrics">
+              <div><strong id="total-area">0 m²</strong><span>Superficie</span></div>
+              <div><strong id="total-zones">0</strong><span>Zonas</span></div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="page" data-view="plan" aria-labelledby="page-title" hidden>
+        <section class="panel page-panel plan-panel" id="plan-empty">
+          <div class="plan-symbol"><span data-icon="calendar"></span></div>
+          <h2>Empieza a tu ritmo</h2>
+          <p class="page-note">Arma un plan de ocho semanas con intervalos de caminata y trote.</p>
+          <form id="plan-form" class="stack-form">
+            <label for="plan-level">¿Cuánto puedes trotar seguido a ritmo cómodo?</label>
+            <select id="plan-level"><option value="0">Todavía no troto</option><option value="5">Unos 5 minutos</option><option value="10">10 minutos o más</option></select>
+            <label for="plan-days">¿Cuántos días a la semana tienes?</label>
+            <select id="plan-days"><option value="2">2 días</option><option value="3">3 días</option></select>
+            <button class="secondary-button" type="submit">Guardar mi plan</button>
+            <p class="page-note" id="plan-error" role="status" data-tone="warn"></p>
+          </form>
+        </section>
+        <section class="panel page-panel plan-panel" id="plan-current" hidden>
+          <div class="panel-top"><h2 id="plan-week"></h2><span class="status" id="plan-count"></span></div>
+          <progress id="plan-progress" value="0" max="1" aria-label="Avance del plan"></progress>
+          <p class="page-note" id="plan-up-next"></p>
+          <div class="plan-session" id="plan-session">
+            <h3>Próxima sesión</h3>
+            <dl id="plan-intervals" class="rule-list"></dl>
+            <p class="page-note">Mantén un ritmo que te permita hablar y deja un día de descanso entre sesiones.</p>
+            <button id="plan-start" class="secondary-button" type="button">Iniciar sesión</button>
+          </div>
+          <details class="run-options"><summary>Calendario del plan</summary><ol id="plan-calendar" class="plan-calendar"></ol></details>
+          <button type="button" class="quiet-button" id="plan-rebuild">Ajustar plan</button>
+          <p class="page-note" id="plan-notice" role="status" hidden></p>
+        </section>
+      </section>
+
+      <section class="page" data-view="estadisticas" aria-labelledby="page-title" hidden>
+        <div class="subnav"><a class="quiet-button" href="#historial"><span data-icon="history"></span> Historial y zonas</a><a class="quiet-button" href="#ranking"><span data-icon="trophy"></span> Ranking</a></div>
+        <div class="summary-grid" id="summary-grid"></div>
+        <section class="panel page-panel" aria-labelledby="week-title">
+          <div class="panel-top"><h2 id="week-title">Distancia · últimos 7 días</h2><strong id="week-total" class="panel-total">0 m</strong></div>
+          <div id="week-chart" class="week-chart"></div>
+        </section>
+      </section>
+
+      <section class="page" data-view="ranking" aria-labelledby="page-title" hidden>
+        <section class="panel page-panel">
+          <div class="panel-top"><h2>Clasificación</h2><span class="panel-tag" id="rank-context">Club</span></div>
+          <div class="rank-switch" role="group" aria-label="Orden del ranking">
+            <button type="button" data-rank="total" aria-pressed="true">Superficie total</button>
+            <button type="button" data-rank="zones" aria-pressed="false">Más zonas</button>
+            <button type="button" data-rank="best" aria-pressed="false">Mayor zona</button>
+          </div>
+          <p class="page-note" id="rank-info" hidden></p>
+          <p id="rank-status" class="page-note" role="status" hidden></p>
+          <ol id="leaderboard" class="leaderboard"></ol>
+          <button type="button" class="quiet-button rank-retry" id="rank-retry" hidden>Reintentar</button>
+        </section>
+      </section>
+
+      <section class="page" data-view="historial" aria-labelledby="page-title" hidden>
+        <section class="panel page-panel">
+          <div class="panel-top"><h2>Carreras</h2><span id="history-context" class="panel-tag">Ubicación real</span></div>
+          <div id="activity-list" class="activity-list"></div>
+        </section>
+        <section class="panel page-panel">
+          <div class="panel-top"><h2>Mis zonas</h2></div>
+          <div id="zone-list" class="activity-list"></div>
+        </section>
+      </section>
+
+      <section class="page" data-view="perfil" aria-labelledby="page-title" hidden>
+        <section class="panel page-panel profile-panel">
+          <div class="profile-header"><span class="avatar profile-photo" id="profile-preview" aria-hidden="true">TÚ</span><div><h2 id="profile-title">Tu perfil</h2><p class="page-note">Guardado en este dispositivo.</p></div></div>
+          <div id="profile-links" class="profile-links"></div>
+          <details class="profile-edit" id="profile-edit">
+            <summary>Editar perfil <span data-icon="chevron"></span></summary>
+            <form id="profile-form" class="stack-form">
+              <label for="profile-alias">Apodo</label>
+              <input id="profile-alias" name="alias" type="text" minlength="2" maxlength="24" placeholder="Tu apodo" autocomplete="nickname" required>
+              <label for="profile-file">Foto de perfil</label>
+              <input id="profile-file" type="file" accept="image/*">
+              <button id="profile-clear" class="quiet-button" type="button" hidden>Quitar foto</button>
+              <label for="profile-weight">Peso para estimar calorías (kg)</label>
+              <input id="profile-weight" type="number" min="20" max="500" step="0.1" inputmode="decimal" placeholder="70 kg por defecto">
+              <label for="profile-instagram">Instagram</label>
+              <input id="profile-instagram" type="text" inputmode="url" maxlength="200" placeholder="@usuario o enlace">
+              <label for="profile-tiktok">TikTok</label>
+              <input id="profile-tiktok" type="text" inputmode="url" maxlength="200" placeholder="@usuario o enlace">
+              <label for="profile-website">Otro enlace</label>
+              <input id="profile-website" type="text" inputmode="url" maxlength="200" placeholder="https://…">
+              <button id="profile-save" class="secondary-button" type="submit">Guardar perfil</button>
+              <p class="page-note" id="profile-feedback" role="status" hidden></p>
+            </form>
+          </details>
+        </section>
+        <section class="panel page-panel">
+          <div class="panel-top"><h2>Marca del ranking</h2></div>
+          <form id="share-score">
+            <p class="page-note">Comparte tu apodo y tus marcas GPS. La ruta queda en este navegador.</p>
+            <label for="runner-alias">Apodo en el ranking</label>
+            <div class="form-fields"><input id="runner-alias" name="alias" type="text" minlength="2" maxlength="24" placeholder="Ej. Raztro Sur" autocomplete="off" required><button class="secondary-button" id="share-button" type="submit">Compartir marca</button></div>
+            <div class="share-footer"><p class="page-note" id="share-feedback" role="status"></p><button class="quiet-button" id="remove-score" type="button" hidden>Retirar mi marca</button></div>
+          </form>
+        </section>
+        <section class="panel page-panel">
+          <h2>Cuenta Raztro</h2>
+          <p class="page-note" id="account-status" role="status">Inicia sesión para sincronizar carreras entre dispositivos.</p>
+          <form id="account-form" class="stack-form">
+            <label for="account-email">Correo electrónico</label><input id="account-email" type="email" required autocomplete="email" maxlength="254">
+            <label for="account-password">Contraseña</label><input id="account-password" type="password" required autocomplete="current-password" maxlength="128">
+            <div class="pwa-actions"><button class="secondary-button" type="submit" value="login">Iniciar sesión</button><button class="quiet-button" type="submit" value="signup">Crear cuenta</button></div>
+          </form>
+          <div class="pwa-actions"><button class="quiet-button" type="button" id="account-sync" hidden>Sincronizar ahora</button><button class="quiet-button" type="button" id="account-import" hidden>Importar sesiones de este navegador</button><button class="quiet-button" type="button" id="account-logout" hidden>Cerrar sesión</button></div>
+        </section>
+      </section>
+
+      <section class="page" data-view="configuracion" aria-labelledby="page-title" hidden>
+        <section class="panel page-panel" id="pwa-panel" aria-labelledby="pwa-title">
+          <div class="panel-top"><h2 id="pwa-title">Instalar Raztro</h2></div>
+          <p class="page-note" id="pwa-install-help">Agrega Raztro a la pantalla de inicio desde el menú de tu navegador.</p>
+          <p class="page-note" id="pwa-cache-status" role="status" hidden></p>
+          <div class="pwa-actions">
+            <button class="secondary-button" id="pwa-install" type="button" hidden>Instalar app</button>
+            <button class="quiet-button" id="pwa-update" type="button" hidden>Actualizar app</button>
+          </div>
+          <p class="page-note">Raztro registra con la app abierta. El progreso en la pantalla bloqueada requiere la app nativa.</p>
+        </section>
+        <section class="panel page-panel">
+          <div class="panel-top"><h2>Mapa y ubicación</h2></div>
+          <div class="setting-list">
+            <label class="setting"><span><strong>Mantener la pantalla activa</strong><small>Mientras corres con Raztro abierta, si el navegador lo permite.</small></span><input type="checkbox" id="setting-awake"></label>
+            <label class="setting"><span><strong>Seguir mi posición</strong><small>Mantiene tu ubicación en el centro del mapa.</small></span><input type="checkbox" id="setting-follow"></label>
+            <label class="setting"><span><strong>Círculo de precisión</strong><small>Marca el radio de la estimación de ubicación.</small></span><input type="checkbox" id="setting-circle"></label>
+            <label class="setting"><span><strong>Mostrar calles</strong><small>Carga el área visible desde OpenStreetMap.</small></span><input type="checkbox" id="setting-streets"></label>
+          </div>
+        </section>
+        <section class="panel page-panel">
+          <div class="panel-top"><h2>Reglas de conquista</h2></div>
+          <dl class="rule-list"><div><dt>Distancia mínima</dt><dd>250 m</dd></div><div><dt>Radio de cierre</dt><dd>30 m desde el inicio</dd></div><div><dt>Territorio nuevo</dt><dd>1.000 m² por zona</dd></div></dl>
+        </section>
+        <section class="panel page-panel">
+          <div class="panel-top"><h2>Horario de trote</h2></div>
+          <form class="stack-form" id="routine-form">
+            <fieldset class="run-options"><legend>Días de la semana</legend>
+              <label><input type="checkbox" name="days" value="1"> Lunes</label><label><input type="checkbox" name="days" value="2"> Martes</label>
+              <label><input type="checkbox" name="days" value="3"> Miércoles</label><label><input type="checkbox" name="days" value="4"> Jueves</label>
+              <label><input type="checkbox" name="days" value="5"> Viernes</label><label><input type="checkbox" name="days" value="6"> Sábado</label>
+              <label><input type="checkbox" name="days" value="0"> Domingo</label>
+            </fieldset>
+            <label for="routine-time">Hora</label><input type="time" id="routine-time" required value="07:30">
+            <div class="pwa-actions"><button class="secondary-button" type="submit">Guardar rutina</button><button class="quiet-button" id="routine-ics" type="button" hidden>Descargar calendario (.ics)</button></div>
+            <p id="routine-status" class="page-note" role="status"></p>
+          </form>
+        </section>
+        <section class="panel page-panel">
+          <h2>Datos y ubicación</h2>
+          <button id="privacy-open" class="quiet-button" type="button">Aviso de privacidad</button>
+          <button id="erase-data" class="quiet-button" type="button">Borrar todos mis datos</button>
+          <p id="erase-status" class="page-note" role="status"></p>
+        </section>
+      </section>
+
+      <footer class="dock">
+        <p class="dock-gps" id="dock-gps" role="status" hidden></p>
+        <nav class="dock-nav" aria-label="Navegación principal">
+          <a class="dock-tab" href="#inicio" data-nav="inicio" aria-current="page"><span data-icon="home"></span><span>Inicio</span></a>
+          <a class="dock-tab" href="#plan" data-nav="plan"><span data-icon="calendar"></span><span>Plan</span></a>
+          <button type="button" class="start-button" id="run-button" data-running="false"><span class="start-icon" id="run-icon" data-icon="play"></span><span id="run-label">Correr</span></button>
+          <a class="dock-tab" href="#estadisticas" data-nav="estadisticas"><span data-icon="chart"></span><span>Progreso</span></a>
+          <a class="dock-tab" href="#perfil" data-nav="perfil"><span data-icon="user"></span><span>Perfil</span></a>
+        </nav>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
