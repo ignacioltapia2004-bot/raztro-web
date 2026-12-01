@@ -329,6 +329,9 @@ export class GameMap {
       const isSelected = data.selected?.id === zone.id;
       paintPolygon(ctx, zone.points.map(p => this.position(p)), isSelected ? '#eeffac' : '#c7df6785', isSelected ? '#d4fa555e' : '#c1e64524');
     }
+    for (const zone of data.communityZones ?? []) {
+      paintPolygon(ctx, zone.points.map(p => this.position(p)), '#ff5262', '#ff52622b', true);
+    }
 
     const active = data.active.map(p => this.position(p));
     if (active.length && !data.selected) {

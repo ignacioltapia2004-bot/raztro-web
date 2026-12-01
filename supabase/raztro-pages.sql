@@ -33,10 +33,27 @@ create table if not exists public.raztro_rankings (
   best bigint not null check (best >= 0)
 );
 
+-- Only explicitly published polygons are visible to the community; run routes stay private.
+create table if not exists public.shared_zones (
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  zone_id text not null check (char_length(zone_id) between 1 and 180),
+  alias text not null check (char_length(alias) between 2 and 24),
+  area bigint not null check (area between 0 and 80000000),
+  new_area bigint not null check (new_area between 0 and 80000000),
+  points jsonb not null check (jsonb_typeof(points) = 'array' and jsonb_array_length(points) between 3 and 7000 and pg_column_size(points) <= 400000),
+  created_at timestamptz not null default now(),
+  primary key (owner_id,zone_id)
+);
+create index if not exists raztro_shared_zones_created on public.shared_zones (created_at desc);
+
 alter table public.runs enable row level security;
 alter table public.raztro_settings enable row level security;
 alter table public.raztro_rankings enable row level security;
-revoke all on public.runs, public.raztro_settings, public.raztro_rankings from public, anon, authenticated;
+alter table public.shared_zones enable row level security;
+revoke all on public.runs, public.raztro_settings, public.raztro_rankings, public.shared_zones from public, anon, authenticated;
+grant select on public.shared_zones to anon, authenticated;
+drop policy if exists raztro_read_shared_zones on public.shared_zones;
+create policy raztro_read_shared_zones on public.shared_zones for select to anon, authenticated using (true);
 grant select, insert on public.runs to authenticated;
 grant select on public.raztro_settings to authenticated;
 grant select (owner_id,alias) on public.raztro_rankings to authenticated;
@@ -101,6 +118,30 @@ begin
 end
 $$;
 
+create or replace function public.raztro_publish_zone(p_zone_id text,p_publish boolean)
+returns boolean language plpgsql security definer set search_path='' as $
+declare
+  actor uuid := auth.uid(); saved_zone jsonb; saved_alias text; saved_area numeric; gained numeric; polygon jsonb; saved_at timestamptz;
+begin
+  if actor is null then raise exception 'Authentication required' using errcode='42501'; end if;
+  if p_zone_id is null or char_length(p_zone_id) not between 1 and 180 or p_publish is null then raise exception 'Invalid zone' using errcode='22023'; end if;
+  if p_publish is false then delete from public.shared_zones where owner_id=actor and zone_id=p_zone_id; return true; end if;
+  select r.zone,r.ended_at into saved_zone,saved_at from public.runs r where r.owner_id=actor and r.distance_m>=250 and r.zone->>'id'=p_zone_id order by r.ended_at desc limit 1;
+  if saved_zone is null or jsonb_typeof(saved_zone->'points') <> 'array' or jsonb_array_length(saved_zone->'points') not between 3 and 7000 or pg_column_size(saved_zone->'points') > 400000 then raise exception 'Zone not found or invalid' using errcode='22023'; end if;
+  if jsonb_typeof(saved_zone->'area') <> 'number' or jsonb_typeof(saved_zone->'newArea') <> 'number' then raise exception 'Invalid zone metrics' using errcode='22023'; end if;
+  if exists (select 1 from jsonb_array_elements(saved_zone->'points') as p(value) where not coalesce(jsonb_typeof(value->'lat')='number',false) or not coalesce(jsonb_typeof(value->'lon')='number',false) or (value->>'lat')::numeric not between -90 and 90 or (value->>'lon')::numeric not between -180 and 180) then raise exception 'Invalid polygon coordinates' using errcode='22023'; end if;
+  saved_area := (saved_zone->>'area')::numeric; gained := (saved_zone->>'newArea')::numeric;
+  if saved_area not between 0 and 80000000 or gained not between 0 and saved_area then raise exception 'Invalid zone metrics' using errcode='22023'; end if;
+  select left(btrim(coalesce(s.payload->>'alias','')),24) into saved_alias from public.raztro_settings s where s.owner_id=actor;
+  if char_length(coalesce(saved_alias,'')) < 2 then saved_alias := 'Corredor'; end if;
+  polygon := saved_zone->'points';
+  insert into public.shared_zones(owner_id,zone_id,alias,area,new_area,points,created_at)
+  values (actor,p_zone_id,saved_alias,round(saved_area)::bigint,round(gained)::bigint,polygon,saved_at)
+  on conflict (owner_id,zone_id) do update set alias=excluded.alias, area=excluded.area, new_area=excluded.new_area, points=excluded.points, created_at=excluded.created_at;
+  return true;
+end
+$;
+
 create or replace function public.raztro_erase()
 returns void language plpgsql security definer set search_path='' as $$
 declare actor uuid := auth.uid();
@@ -139,8 +180,8 @@ create or replace view public.leaderboard with (security_barrier=true) as
   where totals.zones>0;
 revoke all on public.leaderboard from public, anon, authenticated;
 grant select on public.leaderboard to anon, authenticated;
-revoke all on function public.raztro_save_settings(jsonb,timestamptz),public.raztro_publish(text,boolean),public.raztro_erase() from public, anon, authenticated;
-grant execute on function public.raztro_save_settings(jsonb,timestamptz),public.raztro_publish(text,boolean),public.raztro_erase() to authenticated;
+revoke all on function public.raztro_save_settings(jsonb,timestamptz),public.raztro_publish(text,boolean),public.raztro_publish_zone(text,boolean),public.raztro_erase() from public, anon, authenticated;
+grant execute on function public.raztro_save_settings(jsonb,timestamptz),public.raztro_publish(text,boolean),public.raztro_publish_zone(text,boolean),public.raztro_erase() to authenticated;
 revoke all on function public.delete_own_account() from public, anon, authenticated;
 grant execute on function public.delete_own_account() to authenticated;
 

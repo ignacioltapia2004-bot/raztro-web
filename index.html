@@ -59,6 +59,11 @@
     <p class="page-note" id="import-runs-message"></p>
     <div class="pwa-actions"><button class="secondary-button" id="import-runs-yes" type="button">Importar a mi cuenta</button><button class="quiet-button" id="import-runs-no" type="button">Ahora no</button></div>
   </dialog>
+  <dialog id="zone-share-modal" class="panel page-panel raztro-dialog" aria-labelledby="zone-share-title">
+    <div class="panel-top"><h2 id="zone-share-title">Mi zona</h2><button class="quiet-button" id="zone-share-close" type="button" aria-label="Cerrar">Cerrar</button></div>
+    <p class="page-note" id="zone-share-status">Tu recorrido completo seguirá privado. Solo se compartirá el contorno de esta zona.</p>
+    <div class="pwa-actions"><button class="secondary-button" id="zone-publish-toggle" type="button">Publicar zona</button><button class="quiet-button" id="zone-open-map" type="button">Ver en el mapa</button></div>
+  </dialog>
   <dialog id="resume-run-modal" class="panel page-panel raztro-dialog" aria-labelledby="resume-run-title">
     <h2 id="resume-run-title">Carrera interrumpida</h2>
     <p class="page-note" id="resume-run-message">Hay una carrera guardada en este dispositivo.</p>
@@ -121,7 +126,9 @@
               <button type="button" id="zoom-in" aria-label="Acercar mapa" title="Acercar" data-icon="plus"></button>
               <button type="button" id="zoom-out" aria-label="Alejar mapa" title="Alejar" data-icon="minus"></button>
               <button type="button" id="basemap" aria-label="Mostrar calles" aria-pressed="false" title="Calles"><span data-icon="layers"></span></button>
+              <button type="button" id="community-zones-toggle" aria-label="Mostrar zonas de otros corredores" aria-pressed="false" title="Zonas rivales"><span data-icon="users"></span></button>
             </div>
+            <div class="community-legend" id="community-legend" hidden><span class="community-dot"></span><span>Zonas de otros corredores</span></div>
             <div class="map-scale" id="map-scale"><span>200 m</span></div>
             <a id="map-attribution" hidden href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
           </div>

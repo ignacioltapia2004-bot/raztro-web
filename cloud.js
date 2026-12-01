@@ -167,6 +167,16 @@ export async function shareMark(alias,publish) {
   return requireData(await client.rpc('raztro_publish',{p_alias:alias,p_publish:publish}));
 }
 
+export async function communityZones() {
+  const client = await database();
+  return requireData(await client.from('shared_zones').select('zone_id,owner_id,alias,area,new_area,points,created_at').order('created_at',{ascending:false}).limit(150));
+}
+
+export async function publishZone(zoneId,publish) {
+  const {client} = await authenticatedClient();
+  return requireData(await client.rpc('raztro_publish_zone',{p_zone_id:zoneId,p_publish:publish}));
+}
+
 export async function ownMark() {
   const {client,user} = await authenticatedClient();
   return requireData(await client.from('raztro_rankings').select('alias')

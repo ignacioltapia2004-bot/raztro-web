@@ -61,7 +61,10 @@ h3 { font-size: .97rem; }
 #map-canvas { z-index: 1; cursor: grab; touch-action: none; user-select: none; }
 #map-canvas:active { cursor: grabbing; }
 .map-tiles img { position: absolute; filter: grayscale(.8) invert(.87) hue-rotate(72deg) saturate(.55) contrast(.82) brightness(.78); }
-.map-place, .map-tools, .map-scale, #map-attribution { position: absolute; z-index: 2; }
+.map-place, .map-tools, .map-scale, #map-attribution, .community-legend { position: absolute; z-index: 2; }
+.community-legend { top: 61px; left: 13px; display: inline-flex; align-items: center; gap: 7px; padding: 6px 9px; border: 1px solid #674148; border-radius: 10px; background: #1a1719ed; color: #f3d9dc; font-size: .72rem; }
+.community-legend[hidden] { display: none; }
+.community-dot { width: 9px; height: 9px; border-radius: 50%; background: #ff5262; box-shadow: 0 0 8px #ff526277; }
 .map-place { top: 13px; left: 13px; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 26px); padding: 7px 10px; border: 1px solid #5a6654a0; border-radius: 11px; background: #1a2219f2; }
 .map-pin { color: var(--lime); }
 .map-pin svg { width: 16px; }

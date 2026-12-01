@@ -1,4 +1,4 @@
-import { sessionAccount, watchAuth, changeAccount, signInWithProvider, requestPasswordReset, updatePassword, rankRows, ownMark, shareMark, syncRuns, eraseCloud, deleteOwnAccount } from './cloud.js';
+import { sessionAccount, watchAuth, changeAccount, signInWithProvider, requestPasswordReset, updatePassword, rankRows, ownMark, shareMark, syncRuns, eraseCloud, deleteOwnAccount, communityZones as fetchCommunityZones, publishZone } from './cloud.js';
 import { smoothFix, currentPace, segmentCalories, stickerImage, readRoutine, routineCalendar, enableRoutineNotifications, downloadBlob, uuidV4 } from './run-tools.js';
 import { readWeight } from './training.js';
 import { SOCIAL, profileLink, readAvatar, prepareAvatar, authFeedback, passwordValidation } from './profile.js';
@@ -47,6 +47,7 @@ const iconPaths = {
   play: '<path d="m9 5 10 7-10 7Z" fill="currentColor" stroke="none"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
   trophy: '<path d="M8 21h8m-4-4v4M7 4h10v8a5 5 0 0 1-10 0Zm0 2H3v3a4 4 0 0 0 4 4m10-7h4v3a4 4 0 0 1-4 4"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m6-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm7-7.8a4 4 0 0 1 0 7.6m3 10v-2a4 4 0 0 0-3-3.87"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',
 };
 
@@ -127,9 +128,12 @@ const state = {
   last: null,
   selected: null,
   focusMetrics: false,
+  showCommunityZones: false,
 };
 const live = new LiveLocation(window.isSecureContext ? navigator.geolocation : null, onLocation);
 const club = { entries: [], own: null, status: 'loading', request: null, saving: null };
+const community = { zones: [], loading: false, fetchedAt: 0, error: false };
+let zoneForSharing = null;
 
 function updateShareForm() {
   $('share-button').textContent = club.saving === 'share' ? 'Guardando…'
@@ -409,7 +413,12 @@ function restorePostAuthIntent() {
     go('ranking');
   } else if (intent==='ranking') go('ranking');
   else if (intent==='profile') go('perfil');
-  else if (pageTitles[tab]) go(tab);
+  else if (intent.startsWith('share-zone:')) {
+    go('historial');
+    const zone = history.gps.find(item => item.id === intent.slice('share-zone:'.length));
+    if (zone) openZoneSharing(zone);
+    else { go('perfil'); $('account-status').textContent='Importa tus carreras guardadas en este dispositivo y luego podrás publicar su zona.'; }
+  } else if (pageTitles[tab]) go(tab);
   $('account-modal').close();
   clearOAuthUrl();
 }
@@ -471,6 +480,7 @@ function drawMap() {
     fix: state.mode === 'gps' ? live.fix : null,
     stale: age > STALE_AFTER,
     showAccuracy: preferences.circle,
+    communityZones: state.showCommunityZones ? community.zones.filter(zone => zone.owner_id !== owner) : [],
   });
 }
 
@@ -616,6 +626,66 @@ function openZone(zone) {
   map.showZone(zone);
 }
 
+function isZonePublished(zone) { return community.zones.some(item => item.owner_id === owner && item.id === zone.id); }
+function openZoneSharing(zone) {
+  zoneForSharing = zone;
+  const gpsZone = history.gps.some(item => item.id === zone.id);
+  $('zone-publish-toggle').hidden = !gpsZone;
+  $('zone-share-title').textContent = zone.name;
+  $('zone-share-status').textContent = isZonePublished(zone) ? 'Esta zona ya está publicada y aparece en rojo para otros corredores.' : 'Tu recorrido completo seguirá privado. Solo se compartirá el contorno de esta zona.';
+  $('zone-publish-toggle').textContent = isZonePublished(zone) ? 'Retirar publicación' : 'Publicar zona';
+  $('zone-publish-toggle').disabled = false;
+  $('zone-share-modal').showModal();
+}
+async function refreshCommunityZones(force=false) {
+  if (community.loading || (!force && Date.now()-community.fetchedAt < 60000)) return;
+  community.loading = true;
+  try {
+    const rows = await fetchCommunityZones();
+    community.zones = rows.map(row => ({id:row.zone_id,owner_id:row.owner_id,name:row.alias || 'Corredor',alias:row.alias || 'Corredor',area:Number(row.area),newArea:Number(row.new_area),points:row.points,date:Date.parse(row.created_at) || Date.now()})).filter(saneZone);
+    community.fetchedAt = Date.now();
+    community.error = false;
+  } catch { community.error = true; }
+  finally {
+    community.loading = false;
+    drawMap();
+    $('community-legend').hidden = !state.showCommunityZones;
+    if (state.view === 'historial') renderHistory();
+  }
+}
+async function toggleCommunityZones() {
+  state.showCommunityZones = !state.showCommunityZones;
+  $('community-zones-toggle').setAttribute('aria-pressed',String(state.showCommunityZones));
+  $('community-zones-toggle').setAttribute('aria-label',state.showCommunityZones ? 'Ocultar zonas de otros corredores' : 'Mostrar zonas de otros corredores');
+  $('community-legend').hidden = !state.showCommunityZones;
+  if (state.showCommunityZones) await refreshCommunityZones();
+  drawMap();
+}
+async function toggleZonePublication() {
+  const zone = zoneForSharing;
+  if (!zone) return;
+  if (!isAuthenticated()) {
+    $('zone-share-modal').close();
+    openAccount('profile');
+    try { sessionStorage.setItem('post_auth_intent','share-zone:' + zone.id); sessionStorage.setItem('raztro_return_tab','historial'); } catch {}
+    return;
+  }
+  const publishing = !isZonePublished(zone);
+  const button = $('zone-publish-toggle');
+  button.disabled = true;
+  $('zone-share-status').textContent = publishing ? 'Sincronizando y publicando el contorno…' : 'Retirando la publicación…';
+  try {
+    if (publishing && !(await synchronize())) throw Error('No se pudo sincronizar. Revisa tu conexión y vuelve a intentarlo.');
+    const ok = await publishZone(zone.id,publishing);
+    if (!ok) throw Error('No encontramos esa zona sincronizada. Importa primero tus carreras locales desde Perfil.');
+    await refreshCommunityZones(true);
+    $('zone-share-status').textContent = publishing ? 'Zona publicada. Otros corredores ya pueden verla en rojo.' : 'Publicación retirada. La zona solo vuelve a ser visible para ti.';
+    $('zone-publish-toggle').textContent = publishing ? 'Retirar publicación' : 'Publicar zona';
+    if (state.view === 'historial') renderHistory();
+  } catch (error) { $('zone-share-status').textContent = error.message || 'No se pudo actualizar la publicación. Inténtalo de nuevo.'; }
+  finally { button.disabled = false; }
+}
+
 function activitySummary(title, subtitle, value, symbol, click) {
   const entry = node(click ? 'button' : 'div',click ? 'zone-item' : 'history-row');
   if (click) {
@@ -642,7 +712,7 @@ function renderHistory() {
   });
   $('activity-list').replaceChildren(...(activities.length ? activities : [node('p','empty-state','Aquí aparecerán tus carreras al terminarlas.')]));
   const zones = history[state.mode].map(zone => activitySummary(zone.name,
-    `${dates.format(zone.date)} · ${formatArea(zone.newArea)} nuevos`,formatArea(zone.area),'pin',() => openZone(zone)));
+    `${dates.format(zone.date)} · ${formatArea(zone.newArea)} nuevos · ${isZonePublished(zone) ? 'Publicada' : 'Solo tú'}`,formatArea(zone.area),'pin',() => openZoneSharing(zone)));
   $('zone-list').replaceChildren(...(zones.length ? zones : [node('p','empty-state','Aún no tienes zonas conquistadas.')]));
 }
 
@@ -776,10 +846,12 @@ function navigate(section) {
     if (link.dataset.nav === activeTab) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
-  if (view === 'ranking') {
+  if (view === 'inicio') {
+    if (state.showCommunityZones) void refreshCommunityZones();
+  } else if (view === 'ranking') {
     void refreshClub();
   } else if (view === 'estadisticas') renderStats();
-  else if (view === 'historial') renderHistory();
+  else if (view === 'historial') { renderHistory(); void refreshCommunityZones(); }
   else if (view === 'perfil') {
     renderProfile();
     void loadOwn();
@@ -1085,6 +1157,10 @@ function setStreets(enabled) {
   showControls();
 }
 $('basemap').addEventListener('click',() => setStreets(!preferences.streets));
+$('community-zones-toggle').addEventListener('click',() => void toggleCommunityZones());
+$('zone-publish-toggle').addEventListener('click',() => void toggleZonePublication());
+$('zone-open-map').addEventListener('click',() => { if (!zoneForSharing) return; $('zone-share-modal').close(); openZone(zoneForSharing); });
+$('zone-share-close').addEventListener('click',() => $('zone-share-modal').close());
 $('setting-awake').addEventListener('change',event => {
   preferences.awake = event.target.checked;
   saveSettings();
@@ -1163,6 +1239,7 @@ map.setMode(state.mode,preferences.follow);
 map.setStreets(preferences.streets && navigator.onLine);
 if (new URLSearchParams(location.hash.slice(1)).has('access_token')) window.history.replaceState(null,'','#perfil');
 navigate(window.location.hash.slice(1));
+void refreshCommunityZones(true);
 showControls();
 showMetrics();
 showTerritory();
