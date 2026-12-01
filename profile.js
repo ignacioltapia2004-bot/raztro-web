@@ -54,3 +54,29 @@ export async function prepareAvatar(file) {
     URL.revokeObjectURL(src);
   }
 }
+
+export function authFeedback(error) {
+  const message=String(error?.message ?? error ?? '').toLowerCase();
+  if (/rate.?limit|too many requests|email rate limit/.test(message)) {
+    return 'Llegaron demasiados intentos seguidos. Espera unos minutos antes de volver a probar.';
+  }
+  if (/invalid login credentials|invalid credentials/.test(message)) {
+    return 'El correo o la contraseña no coinciden. Revísalos o recupera tu contraseña.';
+  }
+  if (/email not confirmed/.test(message)) {
+    return 'Confirma tu correo desde el mensaje que te enviamos y luego inicia sesión.';
+  }
+  if (/user already registered/.test(message)) {
+    return 'Ese correo ya tiene una cuenta. Inicia sesión o recupera la contraseña.';
+  }
+  if (/invalid jwt|jwt expired|session.*expired/.test(message)) {
+    return 'Tu sesión caducó. Vuelve a iniciar sesión para sincronizar.';
+  }
+  return error?.message || 'No se pudo completar la solicitud. Inténtalo de nuevo.';
+}
+
+export function passwordValidation(password,confirmation) {
+  if (typeof password!=='string' || password.length<6) return 'La contraseña debe tener al menos 6 caracteres.';
+  if (confirmation!==undefined && password!==confirmation) return 'Las contraseñas no coinciden.';
+  return '';
+}

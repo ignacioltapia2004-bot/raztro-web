@@ -4,6 +4,16 @@ const DAYS = ['SU','MO','TU','WE','TH','FR','SA'];
 const MOVES = ['Rotación de tobillos','Balanceo dinámico de piernas','Skipping suave en el lugar','Zancadas frontales'];
 const MINUTE = 60_000;
 
+export function uuidV4() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  if (!globalThis.crypto?.getRandomValues) throw new Error('Este dispositivo no puede crear un identificador seguro.');
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map(value=>value.toString(16).padStart(2,'0')).join('');
+  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+}
+
 export function smoothFix(samples, fix) {
   samples.push(fix);
   if (samples.length > 3) samples.shift();

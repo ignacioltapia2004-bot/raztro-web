@@ -1,17 +1,18 @@
-import { storedOwner, sessionAccount, changeAccount, rankRows, ownMark, shareMark, syncRuns, eraseCloud } from './cloud.js';
-import { smoothFix, currentPace, segmentCalories, warmup, stickerPng, readRoutine, routineCalendar, enableRoutineNotifications, downloadBlob } from './run-tools.js';
+import { sessionAccount, watchAuth, changeAccount, signInWithProvider, requestPasswordReset, updatePassword, rankRows, ownMark, shareMark, syncRuns, eraseCloud, deleteOwnAccount } from './cloud.js';
+import { smoothFix, currentPace, segmentCalories, warmup, stickerPng, readRoutine, routineCalendar, enableRoutineNotifications, downloadBlob, uuidV4 } from './run-tools.js';
 import { createPlan, readPlan, beginnerSession, phaseAt, readWeight } from './training.js';
-import { SOCIAL, profileLink, readAvatar, prepareAvatar } from './profile.js';
+import { SOCIAL, profileLink, readAvatar, prepareAvatar, authFeedback, passwordValidation } from './profile.js';
 import { setupPwa } from './pwa.js';
 import { COURSES, DEMO_RIVALS, RULES, Territory, distance, polygonForTrack, sampleCourse } from './geo.js';
 import { GameMap } from './map.js';
 import { LiveLocation, START_ACCURACY, STALE_AFTER, trackFixStatus } from './location.js';
 
-const owner = storedOwner();
 const GUEST_STORE = 'runn-club-zones-v1';
 const GUEST_SETTINGS = 'runn-club-settings-v1';
-const STORE_KEY = owner ? 'raztro-runs:' + owner : GUEST_STORE;
-const SETTINGS_KEY = owner ? 'raztro-settings:' + owner : GUEST_SETTINGS;
+let owner = null;
+let authUser = null;
+let STORE_KEY = GUEST_STORE;
+let SETTINGS_KEY = GUEST_SETTINGS;
 const DRAFT_KEY = 'autosave_active_run';
 const PRIVACY_KEY = 'raztro-gps-consent-v1';
 let gpsConsent = false;
@@ -19,6 +20,10 @@ try { gpsConsent = localStorage.getItem(PRIVACY_KEY) === 'yes'; } catch {}
 let transition = false;
 let syncing;
 let syncTimer;
+let authReady = false;
+let authExpired = false;
+let deferredOwner;
+let authStarted=false;
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('es-CL');
 const decimals = new Intl.NumberFormat('es-CL', { maximumFractionDigits: 2 });
@@ -67,7 +72,9 @@ function saneActivity(run) {
 function normalizeRun(run) {
   const id = typeof run.id === 'string' && run.id ? run.id
     : ['legacy',run.mode,run.date,run.elapsed,run.length,run.zoneId ?? ''].join(':');
-  return {...run,id,points:Array.isArray(run.points) ? run.points.filter(validPoint).slice(0,RULES.maxPoints) : []};
+  const client_run_id = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(run.client_run_id ?? '')
+    ? run.client_run_id : uuidV4();
+  return {...run,id,client_run_id,points:Array.isArray(run.points) ? run.points.filter(validPoint).slice(0,RULES.maxPoints) : []};
 }
 function validPoint(p) {
   return p && Number.isFinite(p.lat) && Math.abs(p.lat)<=90 && Number.isFinite(p.lon) && Math.abs(p.lon)<=180;
@@ -76,12 +83,15 @@ function validPoint(p) {
 function loadHistory(key = STORE_KEY) {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
-    return {
+    const next = {
       demo: Array.isArray(saved?.demo) ? saved.demo.filter(saneZone) : [],
       gps: Array.isArray(saved?.gps) ? saved.gps.filter(saneZone) : [],
       runs: Array.isArray(saved?.runs) ? saved.runs.filter(saneActivity).map(normalizeRun) : [],
       next: Number.isSafeInteger(saved?.next) && saved.next >= 0 ? saved.next % COURSES.length : 0,
     };
+    if (Array.isArray(saved?.runs) && saved.runs.some((run,index)=>run.client_run_id!==next.runs[index]?.client_run_id))
+      localStorage.setItem(key,JSON.stringify(next));
+    return next;
   } catch {
     return { demo: [], gps: [], runs: [], next: 0 };
   }
@@ -106,10 +116,10 @@ function loadSettings() {
   };
 }
 
-const preferences = loadSettings();
+let preferences = loadSettings();
 let lastProfile = JSON.stringify(profileData(preferences));
-const history = loadHistory();
-const territory = { demo: new Territory(history.demo), gps: new Territory(history.gps) };
+let history = loadHistory();
+let territory = { demo: new Territory(history.demo), gps: new Territory(history.gps) };
 const state = {
   mode: preferences.mode,
   view: null,
@@ -126,10 +136,10 @@ function updateShareForm() {
   $('share-button').textContent = club.saving === 'share' ? 'Guardando…'
     : club.own ? 'Actualizar marca' : 'Compartir marca';
   $('remove-score').textContent = club.saving === 'remove' ? 'Retirando…' : 'Retirar mi marca';
-  $('share-button').disabled = Boolean(!owner || club.saving || history.gps.length === 0);
+  $('share-button').disabled = Boolean(!isAuthenticated() || club.saving || history.gps.length === 0);
   $('remove-score').hidden = !club.own;
   $('remove-score').disabled = Boolean(club.saving);
-  if (!owner) $('share-feedback').textContent = 'Inicia sesión para publicar tu marca en el ranking.';
+  if (!isAuthenticated()) $('share-feedback').textContent = 'Inicia sesión para publicar tu marca en el ranking.';
 }
 
 async function refreshClub() {
@@ -146,7 +156,8 @@ async function refreshClub() {
     if (club.request !== request) return;
     club.entries = runners;
     club.status = 'ready';
-  } catch {
+  } catch (error) {
+    handleAuthFailure(error);
     if (club.request === request) club.status = 'error';
   } finally {
     clearTimeout(timeout);
@@ -158,27 +169,31 @@ async function refreshClub() {
 }
 
 async function loadOwn() {
-  if (!owner) return;
+  if (!isAuthenticated()) return;
   try {
-    club.own = await ownMark(owner);
+    club.own = await ownMark();
     if (club.own && !$('runner-alias').value) $('runner-alias').value = club.own.alias;
     updateShareForm();
-  } catch {}
+  } catch (error) { handleAuthFailure(error); }
 }
 
 async function changeMark(publish) {
-  if (!owner || club.saving || transition) return;
+  if (!isAuthenticated()) { openAccount('publish'); return; }
+  if (club.saving || transition) return;
   club.saving = publish ? 'share' : 'remove';
   updateShareForm();
   try {
     if (publish && !(await synchronize())) throw Error('Primero sincroniza tus carreras GPS.');
     const alias = $('runner-alias').value.trim();
-    const ok = await shareMark(owner,alias,publish);
+    const ok = await shareMark(alias,publish);
     if (!ok) throw Error('No hay conquistas GPS elegibles en tu cuenta.');
     club.own = publish ? {alias} : null;
     $('share-feedback').textContent = publish ? 'Tu marca aparece en el ranking.' : 'Marca retirada.';
     if (state.view === 'ranking') void refreshClub();
-  } catch (error) { $('share-feedback').textContent = error.message; }
+  } catch (error) {
+    handleAuthFailure(error);
+    $('share-feedback').textContent = authFeedback(error);
+  }
   finally { club.saving = null; updateShareForm(); }
 }
 
@@ -282,12 +297,132 @@ function renderRank() {
 }
 
 const pageTitles = {
-  inicio: 'Tu vuelta', plan: 'Mi plan', estadisticas: 'Progreso', ranking: 'Ranking',
+  inicio: 'Tu próxima vuelta', plan: 'Mi plan', estadisticas: 'Progreso', ranking: 'Ranking',
   historial: 'Historial', perfil: 'Perfil', configuracion: 'Configuración',
 };
 const viewNodes = [...document.querySelectorAll('[data-view]')];
 const navLinks = [...document.querySelectorAll('[data-nav]')];
 const modeButtons = [...document.querySelectorAll('[data-mode]')];
+const navParent = { plan: 'estadisticas', historial: 'estadisticas', configuracion: 'perfil' };
+
+function isAuthenticated() { return Boolean(authUser?.id && owner === authUser.id && !authExpired); }
+
+function handleAuthFailure(error) {
+  if (!error?.authExpired) return;
+  authExpired=true;
+  authUser=null;
+  renderAccount();
+  updateShareForm();
+}
+
+function sessionStoreKey(id) { return id ? `raztro-runs:${id}` : GUEST_STORE; }
+function sessionSettingsKey(id) { return id ? `raztro-settings:${id}` : GUEST_SETTINGS; }
+
+function persistLocalContext() {
+  saveHistory();
+  try { localStorage.setItem(SETTINGS_KEY,JSON.stringify(preferences)); } catch {}
+}
+
+function switchLocalOwner(nextOwner) {
+  if (owner === nextOwner) return false;
+  if (state.run) {
+    deferredOwner = nextOwner;
+    return false;
+  }
+  persistLocalContext();
+  owner = nextOwner;
+  STORE_KEY = sessionStoreKey(owner);
+  SETTINGS_KEY = sessionSettingsKey(owner);
+  if (owner) {
+    const legacyDraft=DRAFT_KEY+':'+owner;
+    try {
+      if (!localStorage.getItem(DRAFT_KEY) && localStorage.getItem(legacyDraft)) {
+        localStorage.setItem(DRAFT_KEY,localStorage.getItem(legacyDraft));
+        localStorage.removeItem(legacyDraft);
+      }
+    } catch {}
+  }
+  preferences = loadSettings();
+  lastProfile = JSON.stringify(profileData(preferences));
+  history = loadHistory();
+  if (owner) {
+    history.runs = history.runs.map(run=>({...run,user_id:run.user_id ?? owner}));
+    saveHistory();
+  }
+  territory = {demo:new Territory(history.demo),gps:new Territory(history.gps)};
+  state.mode = preferences.mode;
+  map.setMode(state.mode,preferences.follow);
+  map.setStreets(preferences.streets && navigator.onLine);
+  state.last = null;
+  state.selected = null;
+  club.entries = [];
+  club.own = null;
+  club.status = 'loading';
+  renderProfile();
+  renderStats();
+  renderHistory();
+  renderRank();
+  renderPlan();
+  showControls();
+  showMetrics();
+  showTerritory();
+  if (!state.run) restoreDraft();
+  return true;
+}
+
+function openAccount(intent='profile') {
+  if (state.run || transition || $('warmup').open) {
+    $('account-status').textContent='Termina la carrera antes de cambiar o crear una cuenta.';
+    return;
+  }
+  try {
+    sessionStorage.setItem('post_auth_intent',intent);
+    sessionStorage.setItem('raztro_return_tab',state.view || 'perfil');
+  } catch {}
+  $('account-modal-feedback').textContent='';
+  $('account-form').hidden=false;
+  $('recovery-email-form').hidden=true;
+  $('account-entry').hidden=false;
+  $('account-modal-title').textContent='Cuenta RAZTRO';
+  $('account-submit').textContent='Iniciar sesión';
+  $('account-submit').value='login';
+  $('account-create-link').textContent='Crear cuenta';
+  $('account-password').autocomplete='current-password';
+  if (!$('account-modal').open) $('account-modal').showModal();
+}
+
+function clearOAuthUrl() {
+  const url = new URL(location.href);
+  for (const key of ['code','error','error_code','error_description','state']) url.searchParams.delete(key);
+  if (/access_token|refresh_token|token_type|expires_in/.test(url.hash)) url.hash='';
+  historyReplace(url);
+}
+
+function historyReplace(url) {
+  window.history.replaceState(null,'',url.pathname+url.search+url.hash);
+}
+
+function restorePostAuthIntent() {
+  let intent='',tab='';
+  try {
+    intent=sessionStorage.getItem('post_auth_intent') || '';
+    tab=sessionStorage.getItem('raztro_return_tab') || '';
+    sessionStorage.removeItem('post_auth_intent');
+    sessionStorage.removeItem('raztro_return_tab');
+  } catch {}
+  if (intent==='sync') {
+    go('perfil');
+    void synchronize();
+  } else if (intent==='publish' || intent==='ranking') {
+    go('ranking');
+  } else if (intent==='ranking') go('ranking');
+  else if (intent==='profile') go('perfil');
+  else if (pageTitles[tab]) go(tab);
+  $('account-modal').close();
+  clearOAuthUrl();
+}
+
+function importDecisionKey(id) { return `raztro-import-decision:${id}`; }
 
 function saveSettings(next = preferences) {
   try {
@@ -435,7 +570,6 @@ function showClock() {
     textIfChanged($('pace-current'),pace === null ? '—' : paceLabel(pace));
     textIfChanged($('pace-average'),averagePace(state.run));
   }
-  textIfChanged($('run-label'),state.run ? 'Terminar' : 'Correr');
   const run = state.run;
   $('training-live').hidden = !run?.session;
   if (!run?.session) return;
@@ -449,6 +583,14 @@ function showClock() {
   textIfChanged($('training-countdown'),formatClock(Math.ceil(phase.remaining)*1000));
   textIfChanged($('training-next'),phase.next ? 'Sigue: ' + phase.next : 'Último tramo');
   $('training-progress').value = 100 * elapsed/run.session.seconds;
+}
+
+function renderRunAction() {
+  const needsGps = state.mode === 'gps' && ['blocked','unavailable'].includes(live.status);
+  textIfChanged($('run-label'),state.run ? 'Terminar carrera' : needsGps ? 'Activar GPS' : 'Iniciar carrera');
+  $('run-button').dataset.running = String(Boolean(state.run));
+  $('run-button').setAttribute('aria-label',state.run ? 'Terminar carrera' : needsGps ? 'Activar GPS antes de correr' : 'Iniciar carrera');
+  icon($('run-icon'),state.run ? 'stop' : needsGps ? 'target' : 'play');
 }
 
 function showControls() {
@@ -475,9 +617,10 @@ function showControls() {
   $('run-options').hidden = Boolean(state.run);
   $('calorie-setup').hidden = isDemo || Boolean(preferences.weight);
   $('view-zone').hidden = !state.last?.zone;
-  $('run-button').dataset.running = String(Boolean(state.run));
-  $('run-button').setAttribute('aria-label',state.run ? 'Terminar carrera' : 'Correr');
-  icon($('run-icon'),state.run ? 'stop' : 'play');
+  $('demo-shortcut').hidden = state.mode === 'demo' || Boolean(state.run);
+  $('gps-shortcut').hidden = state.mode === 'gps' || Boolean(state.run);
+  $('home-plan').hidden = !preferences.plan;
+  renderRunAction();
   $('history-context').textContent = isDemo ? 'Simulación' : 'Ubicación real';
   $('setting-awake').checked = preferences.awake;
   $('setting-follow').checked = preferences.follow;
@@ -699,11 +842,13 @@ function navigate(section) {
   const view = Object.hasOwn(pageTitles,section) ? section : 'inicio';
   if (state.view === view) return;
   state.view = view;
+  $('home-plan').hidden = !preferences.plan;
   renderDockGps();
   $('page-title').textContent = pageTitles[view];
   for (const panel of viewNodes) panel.hidden = panel.dataset.view !== view;
+  const activeTab = navParent[view] ?? view;
   for (const link of navLinks) {
-    if (link.dataset.nav === view) link.setAttribute('aria-current','page');
+    if (link.dataset.nav === activeTab) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
   if (view === 'ranking') {
@@ -746,12 +891,15 @@ function endRun(message, tone) {
     }
   }
   if (run.elapsed >= 1000 || run.points.length) {
+    run.client_run_id ??= uuidV4();
     const record = {
       id:run.id, mode:state.mode,
       name:run.session ? `Semana ${run.session.week} · Sesión ${run.session.day}` : run.course?.name ?? 'Carrera',
       date:Date.now(), length:run.length, elapsed:Math.min(run.elapsed,RULES.maxDuration), points:run.points,
       zoneId:run.zone?.id ?? null, calories:run.calories ? Math.round(run.calories) : null,
-      pending:Boolean(owner && state.mode === 'gps'),
+      client_run_id:run.client_run_id,
+      user_id:isAuthenticated() ? owner : null,
+      pending:Boolean(isAuthenticated() && state.mode === 'gps'),
     };
     history.runs.unshift(record);
     if (!saveHistory()) {
@@ -768,6 +916,11 @@ function endRun(message, tone) {
   renderStats();
   renderRank();
   renderPlan();
+  if (deferredOwner !== undefined) {
+    const nextOwner=deferredOwner;
+    deferredOwner=undefined;
+    window.setTimeout(()=>switchLocalOwner(nextOwner),0);
+  }
   if (run.elapsed >= 1000 || run.points.length) showSummary(run);
 }
 
@@ -842,6 +995,7 @@ function startSimulation(run) {
 function onLocation(fix) {
   if (state.mode !== 'gps') return;
   renderLocation();
+  renderRunAction();
   drawMap();
   if (!state.run || state.run.hiddenAt != null) return;
   if (!fix) {
@@ -957,7 +1111,28 @@ for (const element of document.querySelectorAll('[data-rank]')) {
   });
 }
 
-$('run-button').addEventListener('click',toggleRun);
+$('run-button').addEventListener('click',() => {
+  if (state.run) return toggleRun();
+  if (state.mode === 'gps' && ['blocked','unavailable'].includes(live.status)) {
+    locate();
+    $('location-panel').scrollIntoView({block:'center',behavior:'smooth'});
+    return;
+  }
+  toggleRun();
+});
+$('rank-publish').addEventListener('click',() => {
+  if (!isAuthenticated()) { openAccount('publish'); return; }
+  go('perfil');
+  const target = $('share-score');
+  target.scrollIntoView({block:'center',behavior:'smooth'});
+  $('runner-alias').focus({preventScroll:true});
+});
+$('demo-shortcut').addEventListener('click',() => {
+  if (state.run) return;
+  switchMode('demo');
+  toggleRun();
+});
+$('gps-shortcut').addEventListener('click',() => switchMode('gps'));
 $('rank-retry').addEventListener('click',() => void refreshClub());
 $('view-zone').addEventListener('click',() => {
   const zone = state.last?.zone;
@@ -1113,7 +1288,7 @@ window.addEventListener('pagehide',() => {
   if (state.mode === 'gps') live.stop();
 });
 window.addEventListener('pageshow',() => {
-  if (state.run?.mode === 'gps' && gpsConsent) live.start();
+  if (state.run?.mode === 'gps' && state.run.hiddenAt == null && gpsConsent) live.start();
   else void resumeAuthorizedLocation();
 });
 document.addEventListener('visibilitychange',() => {
@@ -1202,14 +1377,14 @@ function askGps(action) {
   if (!dialog.open) dialog.showModal();
 }
 
-function draftKey() { return owner ? DRAFT_KEY + ':' + owner : DRAFT_KEY; }
+function draftKey() { return DRAFT_KEY; }
 
 function saveDraft(run) {
   if (run.mode!=='gps') return;
-  const {id,points,length,left,near,session,calories,weight}=run;
+  const {id,client_run_id,points,length,left,near,session,calories,weight}=run;
   try {
     localStorage.setItem(draftKey(),JSON.stringify({
-      id,points,length,left,near,session,calories,weight,elapsed:elapsedTime(run),
+      id,client_run_id,points,length,left,near,session,calories,weight,elapsed:elapsedTime(run),
     }));
   } catch {
     setFeedback('No queda espacio para guardar nuevos puntos en este navegador.','warn');
@@ -1231,12 +1406,13 @@ function restoreDraft() {
     || !Number.isFinite(draft.length) || draft.length<0) return;
   if (history.runs.some(row=>row.id===draft.id)) { clearDraft(); return; }
   state.mode='gps';
+  const savedElapsed=draft.elapsed;
   state.run={...draft,mode:'gps',raw:[],fixAfter:Date.now(),course:null,timer:null,
-    hiddenAt:null,started:performance.now()-draft.elapsed,calories:Math.max(0,Number(draft.calories)||0)};
+    elapsed:undefined,hiddenAt:performance.now(),started:performance.now()-savedElapsed,calories:Math.max(0,Number(draft.calories)||0)};
   window.history.replaceState(null,'','#inicio');
-  setFeedback('Carrera recuperada. Buscando una nueva señal GPS.','good');
-  live.start();
-  void syncWakeLock();
+  setFeedback('Carrera recuperada. Elige si quieres reanudarla o finalizarla.','good');
+  $('resume-run-message').textContent=`Carrera guardada · ${formatClock(savedElapsed)} · ${formatDistance(draft.length)}. ¿Quieres reanudarla o finalizarla?`;
+  if (!$('resume-run-modal').open) $('resume-run-modal').showModal();
 }
 
 function showSummary(run) {
@@ -1285,32 +1461,40 @@ function profileData(settings) {
 }
 
 function renderAccount() {
-  $('account-form').hidden=Boolean(owner);
-  $('account-sync').hidden=!owner;
-  $('account-import').hidden=!owner || !loadHistory(GUEST_STORE).runs.some(run=>run.mode==='gps');
-  $('account-logout').hidden=!owner;
+  const active=isAuthenticated();
+  $('account-state-label').textContent=active?'Sesión activa':authExpired?'Sesión caducada':'Modo local';
+  $('account-state-label').dataset.tone=active?'good':authExpired?'warn':'idle';
+  $('account-status').textContent=active
+    ? (authUser.email ? `${authUser.email} · ` : '')+(history.runs.some(run=>run.pending && run.user_id===owner)?'Carreras pendientes de sincronizar.':'Carreras y perfil listos para sincronizar.')
+    : authExpired?'Tu sesión caducó. Vuelve a iniciar sesión para sincronizar.'
+    :'Tus carreras se guardan en este dispositivo. Inicia sesión para sincronizarlas.';
+  $('account-open').hidden=active;
+  $('account-sync').hidden=!active;
+  $('account-import').hidden=!active || !loadHistory(GUEST_STORE).runs.length;
+  $('account-logout').hidden=!active;
+  $('account-delete').hidden=!active;
 }
 
 function scheduleSync() {
-  if (!owner || transition || !navigator.onLine) return;
+  if (!isAuthenticated() || transition || !navigator.onLine) return;
   clearTimeout(syncTimer);
   syncTimer=setTimeout(()=>void synchronize(),600);
 }
 
 async function synchronize() {
   if (syncing) return syncing;
-  if (!owner || !navigator.onLine || transition) return false;
+  if (!isAuthenticated()) { openAccount('sync'); return false; }
+  if (!navigator.onLine || transition) return false;
+  const syncingOwner=owner;
   syncing=(async ()=>{
     try {
-      if ((await sessionAccount())?.id!==owner) {
-        $('account-status').textContent='La sesión caducó. Cierra sesión y vuelve a entrar para sincronizar.';
-        return false;
-      }
-      const pending=history.runs.filter(run=>run.mode==='gps' && run.pending).map(run=>({
+      if ((await sessionAccount())?.id!==syncingOwner) throw Object.assign(new Error('Tu sesión caducó. Vuelve a iniciar sesión para sincronizar.'),{authExpired:true});
+      const pending=history.runs.filter(run=>run.mode==='gps' && run.pending && run.user_id===syncingOwner).map(run=>({
         run:{...run,pending:false}, zone:history.gps.find(zone=>zone.id===run.zoneId) ?? null,
       }));
       const profileStamp=preferences.profileAt;
-      const result=await syncRuns(owner,pending,profileStamp ? {updated:profileStamp,payload:profileData(preferences)} : null);
+      const result=await syncRuns(pending,profileStamp ? {updated:profileStamp,payload:profileData(preferences)} : null);
+      if (owner!==syncingOwner || authUser?.id!==syncingOwner) return false;
       for (const id of new Set(pending.map(({run})=>run.id))) {
         const local=history.runs.find(run=>run.id===id);
         if (local) local.pending=false;
@@ -1356,13 +1540,112 @@ async function synchronize() {
       }
       $('account-status').textContent='Tus carreras y perfil están sincronizados.';
       if (state.view==='ranking' && state.mode==='gps') void refreshClub();
+      renderAccount();
       return true;
-    } catch {
-      $('account-status').textContent='Sincronización pendiente. Verifica la conexión y la configuración de Supabase.';
+    } catch (error) {
+      if (error.authExpired) {
+        authExpired=true;
+        authUser=null;
+        renderAccount();
+        updateShareForm();
+        $('account-status').textContent='Tu sesión caducó. Vuelve a iniciar sesión para sincronizar.';
+      } else $('account-status').textContent=authFeedback(error);
       return false;
     }
   })();
   try { return await syncing; } finally { syncing=null; }
+}
+
+function guestRunCount() {
+  return loadHistory(GUEST_STORE).runs.length;
+}
+
+function maybeOfferGuestImport() {
+  if (!isAuthenticated() || !guestRunCount()) return;
+  let decision='';
+  try { decision=localStorage.getItem(importDecisionKey(owner)) || ''; } catch {}
+  if (decision) return;
+  $('import-runs-message').textContent=`Tienes ${guestRunCount()} carreras guardadas en este dispositivo. ¿Deseas importarlas a tu cuenta?`;
+  if (!$('import-runs-modal').open) $('import-runs-modal').showModal();
+}
+
+function importGuestRuns() {
+  if (!isAuthenticated()) return;
+  const prior=loadHistory(GUEST_STORE);
+  const knownRuns=new Set(history.runs.map(run=>run.client_run_id));
+  for (const run of prior.runs) {
+    if (knownRuns.has(run.client_run_id)) continue;
+    history.runs.push({...run,user_id:owner,pending:run.mode==='gps'});
+    knownRuns.add(run.client_run_id);
+  }
+  for (const mode of ['gps','demo']) {
+    const knownZones=new Set(history[mode].map(zone=>zone.id));
+    history[mode].push(...prior[mode].filter(zone=>!knownZones.has(zone.id)));
+  }
+  history.runs.sort((a,b)=>b.date-a.date);
+  territory={demo:new Territory(history.demo),gps:new Territory(history.gps)};
+  saveHistory();
+  try { localStorage.setItem(importDecisionKey(owner),'imported'); } catch {}
+  renderHistory(); renderStats(); showTerritory(); renderAccount();
+  $('import-runs-modal').close();
+  scheduleSync();
+}
+
+function cleanAuthRedirect() {
+  const url=new URL(location.href);
+  const hadOAuth=url.searchParams.has('code') || url.searchParams.has('error')
+    || /access_token|refresh_token|token_type|expires_in/.test(url.hash);
+  if (!hadOAuth) return false;
+  for (const key of ['code','error','error_code','error_description','state']) url.searchParams.delete(key);
+  if (/access_token|refresh_token|token_type|expires_in/.test(url.hash)) url.hash='';
+  historyReplace(url);
+  return true;
+}
+
+async function handleAuthEvent(event,session) {
+  if (event==='PASSWORD_RECOVERY') {
+    authUser=session?.user ?? authUser;
+    authExpired=false;
+    if (authUser?.id && owner!==authUser.id) switchLocalOwner(authUser.id);
+    $('account-modal').close();
+    $('new-password-feedback').textContent='';
+    if (!$('new-password-modal').open) $('new-password-modal').showModal();
+    $('new-password').focus();
+    return;
+  }
+  const nextUser=session?.user ?? null;
+  authUser=nextUser;
+  authExpired=false;
+  const oldOwner=owner;
+  if (owner!== (nextUser?.id ?? null)) switchLocalOwner(nextUser?.id ?? null);
+  authReady=true;
+  renderAccount();
+  updateShareForm();
+  if (nextUser) {
+    const hasIntent=(()=>{try{return Boolean(sessionStorage.getItem('post_auth_intent')||sessionStorage.getItem('raztro_return_tab'));}catch{return false;}})();
+    const redirected=cleanAuthRedirect();
+    if (hasIntent || redirected) restorePostAuthIntent();
+    if (event==='SIGNED_IN' || (event==='INITIAL_SESSION' && oldOwner!==nextUser.id)) maybeOfferGuestImport();
+    scheduleSync();
+  } else if (event==='SIGNED_OUT') {
+    authExpired=false;
+    clearTimeout(syncTimer);
+    renderAccount();
+    updateShareForm();
+    if (state.view==='ranking') void refreshClub();
+  }
+}
+
+function beginAuth() {
+  if (authStarted) return;
+  authStarted=true;
+  const callback=(event,session)=>queueMicrotask(()=>void handleAuthEvent(event,session));
+  void watchAuth(callback).catch(error=>{
+      authStarted=false;
+      authReady=true;
+      $('account-status').textContent=authFeedback(error);
+      renderAccount();
+    });
 }
 
 $('pocket-open').addEventListener('click',()=>{
@@ -1381,6 +1664,27 @@ button.addEventListener('pointerdown',()=>{
 for (const event of ['pointerup','pointercancel','pointerleave','blur']) button.addEventListener(event,cancelUnlock);
 button.addEventListener('click',event=>{ if (event.detail===0) $('pocket').close(); });
 $('finish-close').onclick=()=>$('finish-summary').close();
+$('resume-run-yes').onclick=()=>{
+  const run=state.run;
+  if (!run) { $('resume-run-modal').close(); return; }
+  run.started+=performance.now()-run.hiddenAt;
+  run.hiddenAt=null;
+  run.fixAfter=Date.now();
+  run.raw=[];
+  $('resume-run-modal').close();
+  setFeedback('Carrera reanudada. Buscando señal GPS.','good');
+  live.start();
+  saveDraft(run);
+  showControls();
+  showMetrics();
+  void syncWakeLock();
+};
+$('resume-run-finish').onclick=()=>{
+  if (!state.run) { $('resume-run-modal').close(); return; }
+  $('resume-run-modal').close();
+  endRun('Carrera interrumpida finalizada y guardada.','warn');
+};
+$('resume-run-modal').addEventListener('cancel',event=>event.preventDefault());
 $('privacy-close').onclick=()=>$('privacy').close();
 $('privacy-open').onclick=()=>{
   $('privacy-accept').onclick=()=>{
@@ -1409,37 +1713,113 @@ $('account-form').addEventListener('submit',async event=>{
   event.preventDefault();
   if (state.run || transition || $('warmup').open) return;
   transition=true;
-  const form=event.target;
   try {
-    const action=event.submitter?.value==='signup'?'signup':'login';
+    const action=$('account-submit').value==='signup'?'signup':'login';
     const password=$('account-password').value;
-    if (action==='signup' && password.length<10) throw Error('Usa al menos 10 caracteres.');
-    const result=await changeAccount(action,$('account-email').value,password);
-    form.reset();
-    if (result.changed) location.reload();
-    else $('account-status').textContent='Confirma tu correo y luego inicia sesión.';
-  } catch (error) { $('account-status').textContent=error.message; }
+    if (action==='signup') {
+      const invalid=passwordValidation(password);
+      if (invalid) throw new Error(invalid);
+    }
+    const result=await changeAccount(action,$('account-email').value.trim(),password);
+    $('account-password').value='';
+    if (action==='signup' && result.confirmationRequired)
+      $('account-modal-feedback').textContent='Cuenta creada. Revisa tu correo y confirma la dirección antes de iniciar sesión.';
+    else if (result.changed) $('account-modal-feedback').textContent='Acceso correcto. Cargando tu cuenta…';
+  } catch (error) { $('account-modal-feedback').textContent=authFeedback(error); }
   finally { transition=false; }
 });
 $('account-sync').onclick=()=>void synchronize();
-$('account-import').onclick=()=>{
-  if (state.run || transition || syncing) return;
-  const prior=loadHistory(GUEST_STORE);
-  const known=new Set(history.runs.map(run=>run.id)), zones=new Set(history.gps.map(zone=>zone.id));
-  history.runs.push(...prior.runs.filter(run=>run.mode==='gps'&&!known.has(run.id)).map(run=>({...run,pending:true})));
-  history.runs.sort((a,b)=>b.date-a.date);
-  history.gps.push(...prior.gps.filter(zone=>!zones.has(zone.id)));
-  territory.gps=new Territory(history.gps);
-  saveHistory();
-  showTerritory();
-  renderHistory();
-  scheduleSync();
+$('account-open').onclick=()=>openAccount('profile');
+$('account-close').onclick=()=>$('account-modal').close();
+$('account-create-link').onclick=()=>{
+  const signup=$('account-submit').value!=='signup';
+  $('account-modal-title').textContent=signup?'Crear cuenta RAZTRO':'Cuenta RAZTRO';
+  $('account-submit').value=signup?'signup':'login';
+  $('account-submit').textContent=signup?'Crear cuenta':'Iniciar sesión';
+  $('account-create-link').textContent=signup?'Ya tengo cuenta':'Crear cuenta';
+  $('account-password').autocomplete=signup?'new-password':'current-password';
+  $('account-modal-feedback').textContent='';
 };
+$('account-forgot').onclick=()=>{
+  $('account-modal-title').textContent='Recuperar contraseña';
+  $('account-form').hidden=true;
+  $('account-entry').hidden=true;
+  $('recovery-email-form').hidden=false;
+  $('recovery-email').value=$('account-email').value;
+  $('account-modal-feedback').textContent='';
+  $('recovery-email').focus();
+};
+$('recovery-back').onclick=()=>{
+  $('account-modal-title').textContent='Cuenta RAZTRO';
+  $('account-form').hidden=false;
+  $('account-entry').hidden=false;
+  $('recovery-email-form').hidden=true;
+};
+$('recovery-email-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  try {
+    await requestPasswordReset($('recovery-email').value.trim());
+    $('account-modal-feedback').textContent='Si el correo corresponde a una cuenta, recibirás un enlace para definir una nueva contraseña.';
+  } catch (error) { $('account-modal-feedback').textContent=authFeedback(error); }
+});
+for (const [id,provider,label] of [['oauth-apple','apple','Apple'],['oauth-google','google','Google']]) {
+  $(id).addEventListener('click',async()=>{
+    if (state.run || transition) return;
+    $('account-modal-feedback').textContent=`Abriendo acceso con ${label}…`;
+    try { await signInWithProvider(provider); }
+    catch (error) { $('account-modal-feedback').textContent=authFeedback(error); }
+  });
+}
+$('new-password-modal').addEventListener('cancel',event=>event.preventDefault());
+$('new-password-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const password=$('new-password').value;
+  const invalid=passwordValidation(password,$('confirm-password').value);
+  if (invalid) { $('new-password-feedback').textContent=invalid; return; }
+  $('save-new-password').disabled=true;
+  try {
+    await updatePassword(password);
+    $('new-password-feedback').textContent='Contraseña actualizada.';
+    $('new-password-form').reset();
+    $('new-password-modal').close();
+    restorePostAuthIntent();
+    renderAccount();
+    scheduleSync();
+  } catch (error) { $('new-password-feedback').textContent=authFeedback(error); }
+  finally { $('save-new-password').disabled=false; }
+});
+$('account-import').onclick=()=>maybeOfferGuestImport();
+$('import-runs-yes').onclick=importGuestRuns;
+$('import-runs-no').onclick=()=>{
+  if (isAuthenticated()) try { localStorage.setItem(importDecisionKey(owner),'declined'); } catch {}
+  $('import-runs-modal').close();
+};
+$('import-runs-modal').addEventListener('cancel',event=>{
+  event.preventDefault();
+  $('import-runs-no').click();
+});
 $('account-logout').onclick=async ()=>{
   if (state.run || transition || syncing || club.saving || $('warmup').open) return;
   transition=true;
-  try { await changeAccount('logout'); location.reload(); }
-  catch { $('account-status').textContent='Conéctate a internet e intenta cerrar sesión nuevamente.'; }
+  try { await changeAccount('logout'); }
+  catch (error) { $('account-status').textContent=authFeedback(error); }
+  finally { transition=false; }
+};
+$('account-delete').onclick=async()=>{
+  if (!isAuthenticated() || state.run || transition || syncing || club.saving || $('warmup').open) return;
+  if (!confirm('Esta acción eliminará tu cuenta RAZTRO y los datos sincronizados. No se puede deshacer. ¿Continuar?')) return;
+  if (!confirm('Confirmación final: elimina también las carreras y el perfil asociados a esta cuenta. ¿Eliminar mi cuenta?')) return;
+  transition=true;
+  try {
+    await deleteOwnAccount();
+    for (let index=localStorage.length-1;index>=0;index--) {
+      const key=localStorage.key(index);
+      if (key && (key.startsWith('raztro-') || key===GUEST_STORE || key===GUEST_SETTINGS || key===DRAFT_KEY || key.startsWith(DRAFT_KEY+':')))
+        localStorage.removeItem(key);
+    }
+    try { sessionStorage.removeItem('post_auth_intent'); sessionStorage.removeItem('raztro_return_tab'); } catch {}
+    location.reload();
+  } catch (error) { handleAuthFailure(error); $('account-status').textContent=authFeedback(error); }
   finally { transition=false; }
 };
 $('erase-data').onclick=async ()=>{
@@ -1448,17 +1828,17 @@ $('erase-data').onclick=async ()=>{
     notice.textContent='Termina la carrera o espera que finalice la sincronización.';
     return;
   }
-  if (!confirm(owner ? '¿Borrar tu historial, perfil, horario y ranking en tu cuenta y sus copias en este navegador?'
+  if (!confirm(isAuthenticated() ? '¿Borrar tu historial, perfil, horario y ranking en tu cuenta y sus copias en este navegador?'
     : '¿Borrar tu historial, perfil y horario de este navegador?')) return;
   transition=true;
   try {
-    if (owner) await eraseCloud(owner);
-    for (const key of [STORE_KEY,SETTINGS_KEY,draftKey(),PRIVACY_KEY,...(owner ? [] : ['runn-club-ranking-token-v1'])])
+    if (isAuthenticated()) await eraseCloud();
+    for (const key of [STORE_KEY,SETTINGS_KEY,draftKey(),PRIVACY_KEY])
       localStorage.removeItem(key);
     location.reload();
-  } catch { notice.textContent='El borrado no se completó. Revisa tu conexión y tu sesión.'; }
+  } catch (error) { handleAuthFailure(error); notice.textContent='El borrado no se completó. '+authFeedback(error); }
   finally { transition=false; }
 };
-window.addEventListener('online',scheduleSync);
+window.addEventListener('online',()=>{ beginAuth(); scheduleSync(); });
 renderAccount();
-scheduleSync();
+beginAuth();

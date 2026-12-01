@@ -1,7 +1,7 @@
 const assets = ['index.html','styles.css','features.css','app.js','geo.js','location.js','map.js','pwa.js','profile.js','training.js','run-tools.js','cloud.js','manifest.json','icons/raztro.svg','icons/raztro-192.png','icons/raztro-512.png','icons/apple-touch-icon.png'];
 const base = new URL(self.registration.scope);
 const cachePrefix = 'raztro:' + base.pathname + ':';
-const cacheName = cachePrefix + '1';
+const cacheName = cachePrefix + '4';
 const urls = new Set(assets.map(path => new URL(path,base).href));
 const home = new URL('index.html',base).href;
 self.addEventListener('install',event => {
@@ -28,6 +28,7 @@ self.addEventListener('fetch',event => {
   const {request} = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
+  if (url.hostname.endsWith('.supabase.co') && /^\/(auth|rest|rpc)(\/|$)/.test(url.pathname)) return;
   const target = request.mode === 'navigate' && [base.pathname,new URL(home).pathname].includes(url.pathname)
     && !url.search ? home : urls.has(url.href) ? url.href : null;
   if (target) event.respondWith(caches.open(cacheName).then(async cache =>

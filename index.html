@@ -33,6 +33,46 @@
     <p class="page-note">En Configuración puedes borrar tus carreras, perfil, rutina y publicaciones. Si guardaste datos en una cuenta, entra en ella con conexión para borrar su copia.</p>
     <div class="pwa-actions"><button class="secondary-button" id="privacy-accept" type="button">Aceptar y permitir ubicación</button><button class="quiet-button" id="privacy-close" type="button">Cerrar</button></div>
   </dialog>
+  <dialog id="account-modal" class="panel page-panel raztro-dialog" aria-labelledby="account-modal-title">
+    <div class="panel-top"><h2 id="account-modal-title">Cuenta RAZTRO</h2><button class="quiet-button" id="account-close" type="button" aria-label="Cerrar">Cerrar</button></div>
+    <div class="stack-form" id="account-entry">
+      <button class="quiet-button" id="oauth-apple" type="button">Continuar con Apple</button>
+      <button class="quiet-button" id="oauth-google" type="button">Continuar con Google</button>
+      <p class="page-note">o usa tu correo</p>
+    </div>
+    <form id="account-form" class="stack-form">
+      <label for="account-email">Correo electrónico</label><input id="account-email" type="email" required autocomplete="email" maxlength="254">
+      <label for="account-password">Contraseña</label><input id="account-password" type="password" required autocomplete="current-password" minlength="6" maxlength="128">
+      <button class="secondary-button" id="account-submit" type="submit" value="login">Iniciar sesión</button>
+      <div class="pwa-actions"><button class="quiet-button" id="account-create-link" type="button">Crear cuenta</button><button class="quiet-button" id="account-forgot" type="button">Olvidé mi contraseña</button></div>
+    </form>
+    <form id="recovery-email-form" class="stack-form" hidden>
+      <label for="recovery-email">Correo electrónico</label><input id="recovery-email" type="email" required autocomplete="email" maxlength="254">
+      <button class="secondary-button" type="submit">Enviar enlace de recuperación</button>
+      <button class="quiet-button" id="recovery-back" type="button">Volver a iniciar sesión</button>
+    </form>
+    <p class="page-note" id="account-modal-feedback" role="status" aria-live="polite"></p>
+  </dialog>
+  <dialog id="new-password-modal" class="panel page-panel raztro-dialog" aria-labelledby="new-password-title">
+    <h2 id="new-password-title">Define tu nueva contraseña</h2>
+    <p class="page-note">Elige una contraseña de al menos 6 caracteres.</p>
+    <form id="new-password-form" class="stack-form">
+      <label for="new-password">Nueva contraseña</label><input id="new-password" type="password" minlength="6" maxlength="128" autocomplete="new-password" required>
+      <label for="confirm-password">Confirmar contraseña</label><input id="confirm-password" type="password" minlength="6" maxlength="128" autocomplete="new-password" required>
+      <button class="secondary-button" id="save-new-password" type="submit">Guardar contraseña</button>
+      <p class="page-note" id="new-password-feedback" role="status" aria-live="polite"></p>
+    </form>
+  </dialog>
+  <dialog id="import-runs-modal" class="panel page-panel raztro-dialog" aria-labelledby="import-runs-title">
+    <h2 id="import-runs-title">Importar carreras</h2>
+    <p class="page-note" id="import-runs-message"></p>
+    <div class="pwa-actions"><button class="secondary-button" id="import-runs-yes" type="button">Importar a mi cuenta</button><button class="quiet-button" id="import-runs-no" type="button">Ahora no</button></div>
+  </dialog>
+  <dialog id="resume-run-modal" class="panel page-panel raztro-dialog" aria-labelledby="resume-run-title">
+    <h2 id="resume-run-title">Carrera interrumpida</h2>
+    <p class="page-note" id="resume-run-message">Hay una carrera guardada en este dispositivo.</p>
+    <div class="pwa-actions"><button class="secondary-button" id="resume-run-yes" type="button">Reanudar carrera</button><button class="quiet-button" id="resume-run-finish" type="button">Finalizar y guardar</button></div>
+  </dialog>
   <dialog id="finish-summary" class="panel page-panel raztro-dialog" aria-labelledby="summary-title">
     <h2 id="summary-title">Resumen de carrera</h2>
     <dl class="rule-list" id="finish-metrics"></dl>
@@ -49,10 +89,10 @@
         <img src="icons/raztro.svg" alt="" width="38" height="38"><span>RAZTRO<span class="brand-dot">.</span></span>
       </a>
       <nav class="side-nav" aria-label="Secciones">
-        <a href="#inicio" data-nav="inicio"><span data-icon="home"></span><span>Inicio</span></a>
-        <a href="#plan" data-nav="plan"><span data-icon="calendar"></span><span>Mi plan</span></a>
+        <a href="#inicio" data-nav="inicio"><span data-icon="activity"></span><span>Correr</span></a>
         <a href="#estadisticas" data-nav="estadisticas"><span data-icon="chart"></span><span>Progreso</span></a>
         <a href="#ranking" data-nav="ranking"><span data-icon="trophy"></span><span>Ranking</span></a>
+        <a href="#perfil" data-nav="perfil"><span data-icon="user"></span><span>Perfil</span></a>
       </nav>
       <div class="sidebar-bottom">
         <a class="account" href="#perfil" aria-label="Abrir perfil">
@@ -100,6 +140,12 @@
           </div>
         </section>
 
+        <div class="home-actions" aria-label="Acciones de carrera">
+          <button type="button" class="start-button" id="run-button" data-running="false"><span class="start-icon" id="run-icon" data-icon="play"></span><span id="run-label">Iniciar carrera</span></button>
+          <button type="button" class="text-action" id="demo-shortcut">Probar simulación</button>
+          <button type="button" class="text-action" id="gps-shortcut" hidden>Volver al GPS</button>
+          <a class="plan-shortcut" id="home-plan" href="#plan" hidden><span data-icon="calendar"></span><span>Continuar mi plan</span><span data-icon="chevron"></span></a>
+        </div>
         <div class="inspector">
           <section class="panel activity-panel" aria-labelledby="activity-title">
             <div class="panel-top"><h2 id="activity-title">Tu carrera</h2><span id="mode-status" class="status" data-tone="idle">Lista</span></div>
@@ -149,6 +195,7 @@
       </section>
 
       <section class="page" data-view="plan" aria-labelledby="page-title" hidden>
+        <a class="back-link" href="#estadisticas"><span data-icon="chevron"></span> Volver a Progreso</a>
         <section class="panel page-panel plan-panel" id="plan-empty">
           <div class="plan-symbol"><span data-icon="calendar"></span></div>
           <h2>Empieza a tu ritmo</h2>
@@ -179,12 +226,15 @@
       </section>
 
       <section class="page" data-view="estadisticas" aria-labelledby="page-title" hidden>
-        <div class="subnav"><a class="quiet-button" href="#historial"><span data-icon="history"></span> Historial y zonas</a><a class="quiet-button" href="#ranking"><span data-icon="trophy"></span> Ranking</a></div>
         <div class="summary-grid" id="summary-grid"></div>
         <section class="panel page-panel" aria-labelledby="week-title">
           <div class="panel-top"><h2 id="week-title">Distancia · últimos 7 días</h2><strong id="week-total" class="panel-total">0 m</strong></div>
           <div id="week-chart" class="week-chart"></div>
         </section>
+        <div class="shortcut-list" aria-label="Más de tu progreso">
+          <a class="shortcut-row" href="#historial"><span data-icon="history"></span><span><strong>Historial y zonas</strong><small>Revisa tus carreras y territorios</small></span><span data-icon="chevron"></span></a>
+          <a class="shortcut-row" href="#plan"><span data-icon="calendar"></span><span><strong>Mi plan</strong><small>Continúa tu entrenamiento</small></span><span data-icon="chevron"></span></a>
+        </div>
       </section>
 
       <section class="page" data-view="ranking" aria-labelledby="page-title" hidden>
@@ -198,11 +248,13 @@
           <p class="page-note" id="rank-info" hidden></p>
           <p id="rank-status" class="page-note" role="status" hidden></p>
           <ol id="leaderboard" class="leaderboard"></ol>
+          <button type="button" class="secondary-button rank-publish" id="rank-publish">Publicar mi marca</button>
           <button type="button" class="quiet-button rank-retry" id="rank-retry" hidden>Reintentar</button>
         </section>
       </section>
 
       <section class="page" data-view="historial" aria-labelledby="page-title" hidden>
+        <a class="back-link" href="#estadisticas"><span data-icon="chevron"></span> Volver a Progreso</a>
         <section class="panel page-panel">
           <div class="panel-top"><h2>Carreras</h2><span id="history-context" class="panel-tag">Ubicación real</span></div>
           <div id="activity-list" class="activity-list"></div>
@@ -214,6 +266,7 @@
       </section>
 
       <section class="page" data-view="perfil" aria-labelledby="page-title" hidden>
+        <a class="shortcut-row profile-settings-link" href="#configuracion"><span data-icon="settings"></span><span><strong>Configuración</strong><small>Mapa, permisos y preferencias</small></span><span data-icon="chevron"></span></a>
         <section class="panel page-panel profile-panel">
           <div class="profile-header"><span class="avatar profile-photo" id="profile-preview" aria-hidden="true">TÚ</span><div><h2 id="profile-title">Tu perfil</h2><p class="page-note">Guardado en este dispositivo.</p></div></div>
           <div id="profile-links" class="profile-links"></div>
@@ -248,14 +301,9 @@
           </form>
         </section>
         <section class="panel page-panel">
-          <h2>Cuenta Raztro</h2>
-          <p class="page-note" id="account-status" role="status">Inicia sesión para sincronizar carreras entre dispositivos.</p>
-          <form id="account-form" class="stack-form">
-            <label for="account-email">Correo electrónico</label><input id="account-email" type="email" required autocomplete="email" maxlength="254">
-            <label for="account-password">Contraseña</label><input id="account-password" type="password" required autocomplete="current-password" maxlength="128">
-            <div class="pwa-actions"><button class="secondary-button" type="submit" value="login">Iniciar sesión</button><button class="quiet-button" type="submit" value="signup">Crear cuenta</button></div>
-          </form>
-          <div class="pwa-actions"><button class="quiet-button" type="button" id="account-sync" hidden>Sincronizar ahora</button><button class="quiet-button" type="button" id="account-import" hidden>Importar sesiones de este navegador</button><button class="quiet-button" type="button" id="account-logout" hidden>Cerrar sesión</button></div>
+          <div class="panel-top"><h2>Cuenta RAZTRO</h2><span class="status" id="account-state-label" data-tone="idle">Modo local</span></div>
+          <p class="page-note" id="account-status" role="status" aria-live="polite">Tus carreras se guardan en este dispositivo.</p>
+          <div class="pwa-actions"><button class="secondary-button" type="button" id="account-open">Iniciar sesión o crear cuenta</button><button class="quiet-button" type="button" id="account-sync" hidden>Sincronizar ahora</button><button class="quiet-button" type="button" id="account-import" hidden>Importar carreras del dispositivo</button><button class="quiet-button" type="button" id="account-logout" hidden>Cerrar sesión</button><button class="quiet-button" type="button" id="account-delete" hidden>Eliminar mi cuenta y datos</button></div>
         </section>
       </section>
 
@@ -308,10 +356,9 @@
       <footer class="dock">
         <p class="dock-gps" id="dock-gps" role="status" hidden></p>
         <nav class="dock-nav" aria-label="Navegación principal">
-          <a class="dock-tab" href="#inicio" data-nav="inicio" aria-current="page"><span data-icon="home"></span><span>Inicio</span></a>
-          <a class="dock-tab" href="#plan" data-nav="plan"><span data-icon="calendar"></span><span>Plan</span></a>
-          <button type="button" class="start-button" id="run-button" data-running="false"><span class="start-icon" id="run-icon" data-icon="play"></span><span id="run-label">Correr</span></button>
+          <a class="dock-tab" href="#inicio" data-nav="inicio" aria-current="page"><span data-icon="activity"></span><span>Correr</span></a>
           <a class="dock-tab" href="#estadisticas" data-nav="estadisticas"><span data-icon="chart"></span><span>Progreso</span></a>
+          <a class="dock-tab" href="#ranking" data-nav="ranking"><span data-icon="trophy"></span><span>Ranking</span></a>
           <a class="dock-tab" href="#perfil" data-nav="perfil"><span data-icon="user"></span><span>Perfil</span></a>
         </nav>
       </footer>
