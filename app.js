@@ -1255,28 +1255,30 @@ function showSummary(run) {
     line.append(node('dt','',label),node('dd','',value));
     return line;
   }));
-  const share=$('sticker-share'), png=$('sticker-png'), jpg=$('sticker-jpg'), status=$('sticker-status');
+  const share=$('sticker-share'), shareJpg=$('sticker-share-jpg'), png=$('sticker-png'), jpg=$('sticker-jpg'), status=$('sticker-status');
   let images;
   status.textContent='Preparando la imagen de tu carrera…';
-  share.disabled=png.disabled=jpg.disabled=true;
-  share.onclick=async ()=>{
-    if (!images?.png) return;
-    if (!navigator.share || !navigator.canShare?.({files:[images.png]})) {
-      status.textContent='Este navegador no ofrece Guardar en Fotos. Usa Descargar PNG y abre el archivo desde Descargas.';
-      downloadBlob(images.png,'raztro-carrera.png');
+  share.disabled=shareJpg.disabled=png.disabled=jpg.disabled=true;
+  const shareFile=async(file,name)=>{
+    if (!file) return;
+    if (!navigator.share || !navigator.canShare?.({files:[file]})) {
+      status.textContent='Este navegador no ofrece la hoja para guardar en Fotos. Descargamos el archivo para abrirlo desde Descargas.';
+      downloadBlob(file,name);
       return;
     }
-    try { await navigator.share({files:[images.png],title:'Mi carrera en RAZTRO'}); }
-    catch (error) { if (error.name!=='AbortError') status.textContent='No se pudo abrir la hoja para compartir. Prueba Descargar PNG.'; }
+    try { await navigator.share({files:[file],title:'Mi carrera en RAZTRO'}); }
+    catch (error) { if (error.name!=='AbortError') status.textContent='No se pudo abrir la hoja para compartir. Prueba la descarga del archivo.'; }
   };
+  share.onclick=()=>shareFile(images?.png,'raztro-carrera.png');
+  shareJpg.onclick=()=>shareFile(images?.jpg,'raztro-carrera.jpg');
   png.onclick=()=>images?.png && downloadBlob(images.png,'raztro-carrera.png');
   jpg.onclick=()=>images?.jpg && downloadBlob(images.jpg,'raztro-carrera.jpg');
   Promise.all(['image/png','image/jpeg'].map(type=>stickerImage(run.zone?.points ?? run.points,Boolean(run.zone),metrics.map(([label,value])=>[label,value.replace(' min/km',' /km')]),type)))
     .then(([pngBlob,jpgBlob])=>{
       if (state.last!==run) return;
       images={png:new File([pngBlob],'raztro-carrera.png',{type:'image/png'}),jpg:new File([jpgBlob],'raztro-carrera.jpg',{type:'image/jpeg'})};
-      share.disabled=png.disabled=jpg.disabled=false;
-      if (!navigator.canShare?.({files:[images.png]})) share.textContent='Compartir imagen';
+      share.disabled=shareJpg.disabled=png.disabled=jpg.disabled=false;
+      if (!navigator.canShare?.({files:[images.png]})) { share.textContent='Compartir PNG'; shareJpg.textContent='Compartir JPG'; }
       status.textContent='En iPhone, elige “Guardar imagen” en la hoja para compartir para añadirla a Fotos.';
     }).catch(()=>{ status.textContent='No se pudo crear la imagen en este navegador. Vuelve a abrir el resumen para intentarlo otra vez.'; });
   if (!dialog.open) dialog.showModal();
