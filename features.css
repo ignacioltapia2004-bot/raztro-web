@@ -1,22 +1,8 @@
-/* Only styles for the new dialogs, warm-up figures and the pocket overlay. */
+/* Additional styles for account dialogs and the pocket overlay. */
 .raztro-dialog { color: var(--bright); width: min(460px, calc(100% - 32px)); max-height: 88dvh; overflow: auto; }
 .raztro-dialog::backdrop { background: #000a; }
-.raztro-exercise { display: block; margin: 0 auto; width: min(175px, 55vw); height: 118px; color: var(--lime); }
-.raztro-exercise .left, .raztro-exercise .right { transform-origin: 60px 62px; }
-.raztro-exercise .foot { transform-origin: 41px 96px; }
-.raztro-exercise[data-move="0"] .foot { animation: raztro-foot 1s infinite ease-in-out alternate; }
-.raztro-exercise[data-move="1"] .left { animation: raztro-swing 1s infinite ease-in-out alternate; }
-.raztro-exercise[data-move="2"] .body { animation: raztro-hop .55s infinite ease-in-out alternate; }
-.raztro-exercise[data-move="2"] .right { animation: raztro-swing .55s infinite ease-in-out alternate; }
-.raztro-exercise[data-move="3"] .body { animation: raztro-lunge 1.8s infinite ease-in-out alternate; }
-.raztro-exercise[data-move="3"] .left { animation: raztro-swing 1.8s infinite ease-in-out alternate; }
-@keyframes raztro-foot { to { transform: rotate(38deg); } }
-@keyframes raztro-swing { to { transform: rotate(-40deg); } }
-@keyframes raztro-hop { to { transform: translateY(-7px); } }
-@keyframes raztro-lunge { to { transform: translate(8px, 7px); } }
 #pocket { position: fixed; inset: 0; width: 100%; max-width: 100%; height: 100%; max-height: 100%; margin: 0; border: 0; background: #000; color: #aaa; padding: 0; touch-action: none; overscroll-behavior: none; }
 #pocket::backdrop { background: #000; }
 #pocket > div { display: grid; text-align: center; align-content: center; justify-items: center; gap: 8px; min-height: 100%; }
 #pocket .clock { color: #9a9a9a; }
 #pocket button { margin-top: 14px; }
-@media (prefers-reduced-motion: reduce) { .raztro-exercise * { animation: none !important; } }

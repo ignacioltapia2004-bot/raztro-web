@@ -1,7 +1,6 @@
 import { distance } from './geo.js';
 const $ = id => document.getElementById(id);
 const DAYS = ['SU','MO','TU','WE','TH','FR','SA'];
-const MOVES = ['Rotación de tobillos','Balanceo dinámico de piernas','Skipping suave en el lugar','Zancadas frontales'];
 const MINUTE = 60_000;
 
 export function uuidV4() {
@@ -44,32 +43,6 @@ export function segmentCalories(kg,meters,seconds) {
   const speed=meters/seconds*3.6;
   const met=speed<6 ? 3.5 : speed<9 ? 7 : speed<12 ? 9.8 : 11.5;
   return met*kg*seconds/3600;
-}
-
-export function warmup(start) {
-  const dialog=$('warmup');
-  const begin=Date.now();
-  let timer;
-  const finish=() => {
-    if (!dialog.open) return;
-    dialog.close();
-    start();
-  };
-  function tick() {
-    const elapsed=Math.min(120,Math.floor((Date.now()-begin)/1000));
-    if (elapsed===120) { if (document.visibilityState==='visible') finish(); return; }
-    const index=Math.floor(elapsed/30);
-    $('warmup-figure').dataset.move=index;
-    $('warmup-exercise').textContent=MOVES[index];
-    $('warmup-time').textContent=String(30-elapsed%30)+' s';
-    $('warmup-progress').value=elapsed;
-  }
-  $('warmup-skip').onclick=finish;
-  $('warmup-cancel').onclick=() => dialog.close();
-  dialog.addEventListener('close',() => clearInterval(timer),{once:true});
-  dialog.showModal();
-  tick();
-  timer=setInterval(tick,250);
 }
 
 export function readRoutine(value) {
@@ -115,12 +88,14 @@ export function downloadBlob(blob,name) {
   setTimeout(()=>URL.revokeObjectURL(url),30_000);
 }
 
-export async function stickerPng(points, conquered, metrics) {
+export async function stickerImage(points, conquered, metrics, mime = 'image/png') {
   const canvas=document.createElement('canvas');
   canvas.width=1080;
   canvas.height=1920;
   const ctx=canvas.getContext('2d');
   const lime='#CCFF00';
+  ctx.fillStyle='#0A0C10';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
   if (points.length>1) {
     const origin=points[0];
     const c=Math.max(.00001,Math.cos(origin.lat*Math.PI/180));
@@ -129,14 +104,15 @@ export async function stickerPng(points, conquered, metrics) {
     const minX=Math.min(...xs), minY=Math.min(...ys);
     const width=Math.max(...xs)-minX, height=Math.max(...ys)-minY;
     const scale=Math.min(780/Math.max(width,1e-9),610/Math.max(height,1e-9));
+    const mapped=xy.map(([x,y])=>[540+(x-minX-width/2)*scale,810+(y-minY-height/2)*scale]);
     ctx.beginPath();
-    xy.forEach(([x,y],i) => ctx[i===0?'moveTo':'lineTo'](540+(x-minX-width/2)*scale,810+(y-minY-height/2)*scale));
+    mapped.forEach(([x,y],i) => ctx[i===0?'moveTo':'lineTo'](x,y));
+    if (conquered) { ctx.closePath(); ctx.fillStyle='#CCFF0026'; ctx.fill(); }
     ctx.lineWidth=12;
     ctx.lineCap=ctx.lineJoin='round';
     ctx.strokeStyle=lime;
     ctx.shadowColor='#000b';
     ctx.shadowBlur=15;
-    if (conquered) ctx.closePath();
     ctx.stroke();
   }
   ctx.textAlign='center';
@@ -161,5 +137,6 @@ export async function stickerPng(points, conquered, metrics) {
   logo.src=new URL('./icons/raztro.svg',import.meta.url).href;
   try { await logo.decode(); ctx.drawImage(logo,443,1612,194,194); } catch {}
   text('RAZTRO',540,1860,48,lime);
-  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('No se pudo crear el PNG.')),'image/png'));
+  const quality=mime==='image/jpeg'?.94:undefined;
+  return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('No se pudo crear la imagen.')),mime,quality));
 }

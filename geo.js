@@ -6,68 +6,12 @@ const WORLD_COLUMNS = Math.round(2 * Math.PI * EARTH_RADIUS * REFERENCE_COSINE /
 
 export const RULES = { length: 250, closure: 30, leave: 55, newArea: 1000, maxLength: 30_000, maxPoints: 2400, maxDuration: 14_400_000 };
 export const TEMUCO = { lat: -38.7359, lon: -72.5989 };
-export const DEMO_SCALE = 1.55;
 
 export function distance(a, b) {
   const lat = (b.lat - a.lat) * RAD;
   const lon = (b.lon - a.lon) * RAD;
   const h = Math.sin(lat / 2) ** 2 + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin(lon / 2) ** 2;
   return 2 * EARTH_RADIUS * Math.asin(Math.sqrt(Math.min(1, h)));
-}
-
-export function demoLatLon(x, y) {
-  return {
-    lat: TEMUCO.lat - (y - 350) * DEMO_SCALE / (EARTH_RADIUS * RAD),
-    lon: TEMUCO.lon + (x - 560) * DEMO_SCALE / (EARTH_RADIUS * RAD * Math.cos(TEMUCO.lat * RAD)),
-  };
-}
-
-export function demoXY({ lat, lon }) {
-  return [
-    560 + (lon - TEMUCO.lon) * EARTH_RADIUS * RAD * Math.cos(TEMUCO.lat * RAD) / DEMO_SCALE,
-    350 - (lat - TEMUCO.lat) * EARTH_RADIUS * RAD / DEMO_SCALE,
-  ];
-}
-
-export function street(x, y) {
-  return [
-    x + 0.17 * (y - 340) + 8 * Math.sin(y / 67),
-    y - 0.115 * (x - 560) + 8 * Math.sin(x / 105),
-  ];
-}
-
-function blocks(corners) {
-  return corners.map(([col, row]) => demoLatLon(...street(180 + col * 55, 124 + row * 48)));
-}
-
-const DEMO_COURSES = [
-  { name: 'Circuito Centro', corners: [[4,6],[4,3],[6,3],[8,3],[8,6],[6,6],[4,6]] },
-  { name: 'Circuito Campus', corners: [[0,4],[0,1],[4,1],[4,4],[0,4]] },
-  { name: 'Circuito Estación', corners: [[9,5],[9,1],[12,1],[12,5],[9,5]] },
-  { name: 'Circuito Poniente', corners: [[0,8],[0,5],[3,5],[3,8],[0,8]] },
-  { name: 'Circuito Mirador', corners: [[6,2],[6,-1],[10,-1],[10,2],[6,2]] },
-  { name: 'Circuito Parque', corners: [[5,9],[5,7],[9,7],[9,9],[5,9]] },
-];
-
-export const COURSES = DEMO_COURSES.map(({ name, corners }) => ({ name, points: blocks(corners) }));
-export const DEMO_RIVALS = [
-  { name: 'Vale Sur', initials: 'VS', color: '#9dbcdc', total: 183400, zones: 8, best: 71400, outline: blocks([[9,8],[9,6],[12,6],[12,8]]) },
-  { name: 'Nico Trail', initials: 'NT', color: '#dfa984', total: 125600, zones: 4, best: 80600, outline: blocks([[1,6],[1,4],[3,4],[3,6]]) },
-  { name: 'Fran KM', initials: 'FK', color: '#adadce', total: 39100, zones: 2, best: 27500, outline: blocks([[7,0],[7,1],[8,1],[8,0]]) },
-];
-
-export function sampleCourse(points, spacing = 22) {
-  const samples = [points[0]];
-  for (let i = 1; i < points.length; i += 1) {
-    const a = points[i - 1];
-    const b = points[i];
-    const steps = Math.ceil(distance(a, b) / spacing);
-    for (let j = 1; j <= steps; j += 1) {
-      const t = j / steps;
-      samples.push({ lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t });
-    }
-  }
-  return samples;
 }
 
 function projected(points) {

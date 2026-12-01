@@ -18,15 +18,6 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <dialog id="warmup" class="panel page-panel raztro-dialog" aria-labelledby="warmup-title">
-    <h2 id="warmup-title">Calentamiento rápido (2 min)</h2>
-    <svg id="warmup-figure" class="raztro-exercise" viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <g class="body"><circle cx="63" cy="18" r="9"/><path d="M63 32 60 62M61 39l-20 13-12-3m32-10 19 6 11 13"/><g class="left"><path d="M60 62 45 81 41 96"/><path class="foot" d="M41 96h-13"/></g><path class="right" d="M60 62 74 80 81 100h13"/></g>
-    </svg>
-    <div class="panel-top"><strong id="warmup-exercise"></strong><strong id="warmup-time"></strong></div>
-    <progress id="warmup-progress" max="120" value="0" aria-label="Progreso del calentamiento"></progress>
-    <div class="pwa-actions"><button class="secondary-button" id="warmup-skip" type="button">Saltar calentamiento →</button><button class="quiet-button" id="warmup-cancel" type="button">Cancelar</button></div>
-  </dialog>
   <dialog id="privacy" class="panel page-panel raztro-dialog" aria-labelledby="privacy-title">
     <h2 id="privacy-title">Aviso de privacidad</h2>
     <p class="page-note">Raztro usa ubicación precisa para medir carreras y calcular territorio. Tu historial y las rutas se guardan en este navegador y, si entras a tu cuenta, en Supabase. Tú eliges si compartes un resumen para el ranking. Los mapas de calles se solicitan a OpenStreetMap cuando los activas.</p>
@@ -76,8 +67,9 @@
   <dialog id="finish-summary" class="panel page-panel raztro-dialog" aria-labelledby="summary-title">
     <h2 id="summary-title">Resumen de carrera</h2>
     <dl class="rule-list" id="finish-metrics"></dl>
-    <p class="page-note" id="sticker-status" role="status"></p>
-    <div class="pwa-actions"><button class="secondary-button" id="sticker-save" type="button">Descargar Sticker PNG (Historias)</button><button class="quiet-button" id="sticker-share" type="button" hidden>Compartir PNG</button><button class="quiet-button" id="finish-close" type="button">Cerrar</button></div>
+    <p class="page-note" id="sticker-status" role="status">En iPhone, toca Guardar en Fotos y luego elige “Guardar imagen” en la hoja para compartir.</p>
+    <div class="pwa-actions"><button class="quiet-button" id="finish-view-route" type="button">Ver recorrido</button><button class="quiet-button" id="finish-view-zone" type="button" hidden>Ver zona</button></div>
+    <div class="pwa-actions"><button class="secondary-button" id="sticker-share" type="button" disabled>Guardar en Fotos</button><button class="quiet-button" id="sticker-png" type="button" disabled>Descargar PNG</button><button class="quiet-button" id="sticker-jpg" type="button" disabled>Descargar JPG</button><button class="quiet-button" id="finish-close" type="button">Cerrar</button></div>
   </dialog>
   <dialog id="pocket" aria-label="Modo Bolsillo"><div>
     <p class="clock" id="pocket-time">00:00</p><strong id="pocket-distance">0 m</strong>
@@ -113,7 +105,7 @@
         </div>
       </header>
 
-      <p class="connection-status" id="connection-status" role="status" hidden>Sin conexión. El historial y la simulación siguen disponibles.</p>
+      <p class="connection-status" id="connection-status" role="status" hidden>Sin conexión. Tus carreras se guardan en este dispositivo.</p>
       <h1 id="page-title">Tu vuelta</h1>
 
       <section class="home" data-view="inicio" aria-labelledby="page-title">
@@ -126,14 +118,9 @@
             </div>
             <div class="map-tools" aria-label="Controles del mapa">
               <button type="button" id="recenter" aria-label="Centrar mapa" title="Centrar" data-icon="target"></button>
-              <details class="map-options" id="map-options">
-                <summary aria-label="Opciones del mapa" title="Opciones del mapa"><span data-icon="layers"></span></summary>
-                <div class="map-options-list">
-                  <button type="button" id="zoom-in" aria-label="Acercar mapa" data-icon="plus"></button>
-                  <button type="button" id="zoom-out" aria-label="Alejar mapa" data-icon="minus"></button>
-                  <button type="button" id="basemap" aria-label="Mostrar calles" aria-pressed="false"><span data-icon="layers"></span> Calles</button>
-                </div>
-              </details>
+              <button type="button" id="zoom-in" aria-label="Acercar mapa" title="Acercar" data-icon="plus"></button>
+              <button type="button" id="zoom-out" aria-label="Alejar mapa" title="Alejar" data-icon="minus"></button>
+              <button type="button" id="basemap" aria-label="Mostrar calles" aria-pressed="false" title="Calles"><span data-icon="layers"></span></button>
             </div>
             <div class="map-scale" id="map-scale"><span>200 m</span></div>
             <a id="map-attribution" hidden href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
@@ -142,38 +129,28 @@
 
         <div class="home-actions" aria-label="Acciones de carrera">
           <button type="button" class="start-button" id="run-button" data-running="false"><span class="start-icon" id="run-icon" data-icon="play"></span><span id="run-label">Iniciar carrera</span></button>
-          <button type="button" class="text-action" id="demo-shortcut">Probar simulación</button>
-          <button type="button" class="text-action" id="gps-shortcut" hidden>Volver al GPS</button>
-          <a class="plan-shortcut" id="home-plan" href="#plan" hidden><span data-icon="calendar"></span><span>Continuar mi plan</span><span data-icon="chevron"></span></a>
+          <p class="page-note" id="run-safety-note" role="status">Mantén RAZTRO abierta mientras corres. En iPhone, bloquear la pantalla puede pausar el GPS.</p>
         </div>
         <div class="inspector">
           <section class="panel activity-panel" aria-labelledby="activity-title">
             <div class="panel-top"><h2 id="activity-title">Tu carrera</h2><span id="mode-status" class="status" data-tone="idle">Lista</span></div>
-            <div id="training-live" class="training-live" hidden>
-              <div><strong id="training-phase"></strong><span id="training-countdown"></span></div>
-              <progress id="training-progress" value="0" max="100" aria-label="Progreso de la sesión"></progress>
-              <small id="training-next"></small>
-            </div>
             <p class="clock" id="run-time" aria-label="Tiempo de carrera">00:00</p>
             <div class="run-metrics">
               <div><span>Distancia</span><strong id="run-distance">0 m</strong></div>
-              <div><span id="run-return-label">Al inicio</span><strong id="run-return">—</strong></div>
-              <div><span>Kcal est.</span><strong id="run-calories">—</strong></div>
+              <div id="run-return-metric"><span id="run-return-label">Ritmo prom.</span><strong id="run-return">—</strong></div>
+              <div id="run-calories-metric"><span>Kcal est.</span><strong id="run-calories">—</strong></div>
             </div>
             <div class="run-metrics" id="live-pace" hidden>
               <div><span>Ritmo actual</span><strong id="pace-current">—</strong></div>
               <div><span>Ritmo promedio</span><strong id="pace-average">—</strong></div>
             </div>
+            <div class="panel-top run-gps-status" id="run-gps-status" hidden><span id="run-gps-badge" class="status" data-tone="idle">GPS buscando</span><button class="quiet-button" id="run-gps-retry" type="button" hidden>Reintentar GPS</button></div>
             <p id="run-feedback" class="run-feedback" role="status" hidden></p>
             <button class="quiet-button view-zone" id="view-zone" type="button" hidden>Ver zona</button>
             <button class="quiet-button" id="pocket-open" type="button" hidden>Modo Bolsillo</button>
             <button class="quiet-button focus-metrics" id="focus-metrics" type="button" hidden>Ver solo métricas</button>
             <details class="run-options" id="run-options">
               <summary><span>Opciones de carrera</span><span data-icon="chevron"></span></summary>
-              <div class="mode-switch" role="group" aria-label="Modo de actividad">
-                <button type="button" aria-pressed="true" data-mode="gps">GPS real</button>
-                <button type="button" aria-pressed="false" data-mode="demo">Simulación</button>
-              </div>
               <a id="calorie-setup" href="#perfil" class="plain-link">Agrega tu peso para estimar calorías <span data-icon="chevron"></span></a>
               <div id="location-panel">
                 <div class="panel-top"><span>Señal GPS</span><span id="fix-badge" class="status" data-tone="idle">Inactiva</span></div>
@@ -194,37 +171,6 @@
         </div>
       </section>
 
-      <section class="page" data-view="plan" aria-labelledby="page-title" hidden>
-        <a class="back-link" href="#estadisticas"><span data-icon="chevron"></span> Volver a Progreso</a>
-        <section class="panel page-panel plan-panel" id="plan-empty">
-          <div class="plan-symbol"><span data-icon="calendar"></span></div>
-          <h2>Empieza a tu ritmo</h2>
-          <p class="page-note">Arma un plan de ocho semanas con intervalos de caminata y trote.</p>
-          <form id="plan-form" class="stack-form">
-            <label for="plan-level">¿Cuánto puedes trotar seguido a ritmo cómodo?</label>
-            <select id="plan-level"><option value="0">Todavía no troto</option><option value="5">Unos 5 minutos</option><option value="10">10 minutos o más</option></select>
-            <label for="plan-days">¿Cuántos días a la semana tienes?</label>
-            <select id="plan-days"><option value="2">2 días</option><option value="3">3 días</option></select>
-            <button class="secondary-button" type="submit">Guardar mi plan</button>
-            <p class="page-note" id="plan-error" role="status" data-tone="warn"></p>
-          </form>
-        </section>
-        <section class="panel page-panel plan-panel" id="plan-current" hidden>
-          <div class="panel-top"><h2 id="plan-week"></h2><span class="status" id="plan-count"></span></div>
-          <progress id="plan-progress" value="0" max="1" aria-label="Avance del plan"></progress>
-          <p class="page-note" id="plan-up-next"></p>
-          <div class="plan-session" id="plan-session">
-            <h3>Próxima sesión</h3>
-            <dl id="plan-intervals" class="rule-list"></dl>
-            <p class="page-note">Mantén un ritmo que te permita hablar y deja un día de descanso entre sesiones.</p>
-            <button id="plan-start" class="secondary-button" type="button">Iniciar sesión</button>
-          </div>
-          <details class="run-options"><summary>Calendario del plan</summary><ol id="plan-calendar" class="plan-calendar"></ol></details>
-          <button type="button" class="quiet-button" id="plan-rebuild">Ajustar plan</button>
-          <p class="page-note" id="plan-notice" role="status" hidden></p>
-        </section>
-      </section>
-
       <section class="page" data-view="estadisticas" aria-labelledby="page-title" hidden>
         <div class="summary-grid" id="summary-grid"></div>
         <section class="panel page-panel" aria-labelledby="week-title">
@@ -233,7 +179,6 @@
         </section>
         <div class="shortcut-list" aria-label="Más de tu progreso">
           <a class="shortcut-row" href="#historial"><span data-icon="history"></span><span><strong>Historial y zonas</strong><small>Revisa tus carreras y territorios</small></span><span data-icon="chevron"></span></a>
-          <a class="shortcut-row" href="#plan"><span data-icon="calendar"></span><span><strong>Mi plan</strong><small>Continúa tu entrenamiento</small></span><span data-icon="chevron"></span></a>
         </div>
       </section>
 
