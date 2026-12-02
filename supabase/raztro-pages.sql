@@ -5,6 +5,7 @@ create table if not exists public.raztro_schema_migrations (
   version text primary key,
   applied_at timestamptz not null default now()
 );
+alter table public.raztro_schema_migrations enable row level security;
 revoke all on public.raztro_schema_migrations from public, anon, authenticated;
 
 create table if not exists public.runs (
