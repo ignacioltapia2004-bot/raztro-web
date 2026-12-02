@@ -1,4 +1,4 @@
-import { sessionAccount, watchAuth, changeAccount, signInWithProvider, requestPasswordReset, updatePassword, rankRows, ownMark, shareMark, syncRuns, eraseCloud, deleteOwnAccount, communityZones as fetchCommunityZones, publishZone } from './cloud.js';
+import { sessionAccount, watchAuth, changeAccount, signInWithProvider, requestPasswordReset, updatePassword, rankRows, ownMark, shareMark, syncRuns, eraseCloud, deleteOwnAccount, communityZones as fetchCommunityZones, myPublishedZoneIds, watchSharedZones, publishZone } from './cloud.js';
 import { smoothFix, currentPace, segmentCalories, stickerImage, readRoutine, routineCalendar, enableRoutineNotifications, downloadBlob, uuidV4 } from './run-tools.js';
 import { readWeight } from './training.js';
 import { SOCIAL, profileLink, readAvatar, prepareAvatar, authFeedback, passwordValidation } from './profile.js';
@@ -15,11 +15,15 @@ let STORE_KEY = GUEST_STORE;
 let SETTINGS_KEY = GUEST_SETTINGS;
 const DRAFT_KEY = 'autosave_active_run';
 const PRIVACY_KEY = 'raztro-gps-consent-v1';
+const ZONE_PUBLICATION_QUEUE = 'raztro-zone-publication-queue-v1';
+const LOCAL_DATA_VERSION = 2;
+const localMigration = { runs: 0, zones: 0, backups: [], blocked: new Set() };
 let gpsConsent = false;
 try { gpsConsent = localStorage.getItem(PRIVACY_KEY) === 'yes'; } catch {}
 let transition = false;
 let syncing;
 let syncTimer;
+let syncRetryCount = 0;
 let authReady = false;
 let authExpired = false;
 let deferredOwner;
@@ -83,17 +87,56 @@ function validPoint(p) {
 
 function loadHistory(key = STORE_KEY) {
   try {
-    const saved = JSON.parse(localStorage.getItem(key));
+    const raw = localStorage.getItem(key);
+    const saved = JSON.parse(raw);
+    if (saved !== null && (typeof saved !== 'object' || Array.isArray(saved))) {
+      localMigration.blocked.add(key);
+      return { demo: [], gps: [], runs: [], next: 0 };
+    }
+    if (saved && !['demo','gps','runs'].some(name => Array.isArray(saved[name]))
+        && !Number.isFinite(Number(saved.schemaVersion))) {
+      localMigration.blocked.add(key);
+      return { demo: [], gps: [], runs: [], next: 0 };
+    }
+    if (saved && ['demo','gps','runs'].some(name => saved[name] != null && !Array.isArray(saved[name]))) {
+      localMigration.blocked.add(key);
+      return { demo: [], gps: [], runs: [], next: 0 };
+    }
     const next = {
+      ...saved,
+      schemaVersion: LOCAL_DATA_VERSION,
       demo: Array.isArray(saved?.demo) ? saved.demo.filter(saneZone) : [],
       gps: Array.isArray(saved?.gps) ? saved.gps.filter(saneZone) : [],
       runs: Array.isArray(saved?.runs) ? saved.runs.filter(saneActivity).map(normalizeRun) : [],
       next: 0,
     };
-    if (Array.isArray(saved?.runs) && saved.runs.some((run,index)=>run.client_run_id!==next.runs[index]?.client_run_id))
-      localStorage.setItem(key,JSON.stringify(next));
+    const lostRecords = ['demo','gps','runs'].some(name => Array.isArray(saved?.[name]) && saved[name].length !== next[name].length);
+    if (lostRecords && raw) {
+      const backupKey = 'raztro-recovery-backup-v2:' + encodeURIComponent(key);
+      try {
+        if (!localStorage.getItem(backupKey)) localStorage.setItem(backupKey,raw);
+        if (localStorage.getItem(backupKey) !== raw) localMigration.blocked.add(key);
+        else if (!localMigration.backups.includes(backupKey)) localMigration.backups.push(backupKey);
+      } catch { localMigration.blocked.add(key); }
+    }
+    const changedRuns = Array.isArray(saved?.runs) && saved.runs.some((run,index)=>run.client_run_id!==next.runs[index]?.client_run_id);
+    const needsVersion = Number(saved?.schemaVersion || 0) < LOCAL_DATA_VERSION;
+    if ((changedRuns || needsVersion || lostRecords) && !localMigration.blocked.has(key)) {
+      const serialized = JSON.stringify(next);
+      localStorage.setItem(key,serialized);
+      const verify = JSON.parse(localStorage.getItem(key));
+      if (verify?.schemaVersion !== LOCAL_DATA_VERSION || verify.runs?.length !== next.runs.length
+          || verify.gps?.length !== next.gps.length || verify.demo?.length !== next.demo.length) {
+        if (raw) localStorage.setItem(key,raw);
+        localMigration.blocked.add(key);
+      } else {
+        localMigration.runs = Math.max(localMigration.runs,next.runs.length);
+        localMigration.zones = Math.max(localMigration.zones,next.gps.length);
+      }
+    }
     return next;
   } catch {
+    try { if (localStorage.getItem(key)) localMigration.blocked.add(key); } catch { localMigration.blocked.add(key); }
     return { demo: [], gps: [], runs: [], next: 0 };
   }
 }
@@ -128,11 +171,15 @@ const state = {
   last: null,
   selected: null,
   focusMetrics: false,
-  showCommunityZones: false,
+  showCommunityZones: true,
 };
 const live = new LiveLocation(window.isSecureContext ? navigator.geolocation : null, onLocation);
 const club = { entries: [], own: null, status: 'loading', request: null, saving: null };
-const community = { zones: [], loading: false, fetchedAt: 0, error: false };
+const community = { zones: [], publishedIds: new Set(), loading: false, fetchedAt: 0, lastBounds: '', error: false };
+let communityRefreshTimer;
+let communityRequest;
+let zoneQueueBusy = false;
+let zoneQueueRetryCount = 0;
 let zoneForSharing = null;
 
 function updateShareForm() {
@@ -207,6 +254,7 @@ function shareScore(event) {
 function removeScore() { void changeMark(false); }
 
 function saveHistory() {
+  if (localMigration.blocked.has(STORE_KEY)) return false;
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(history));
     return true;
@@ -480,7 +528,8 @@ function drawMap() {
     fix: state.mode === 'gps' ? live.fix : null,
     stale: age > STALE_AFTER,
     showAccuracy: preferences.circle,
-    communityZones: state.showCommunityZones ? community.zones.filter(zone => zone.owner_id !== owner) : [],
+    ownerId: owner,
+    communityZones: state.showCommunityZones ? community.zones : [],
   });
 }
 
@@ -587,6 +636,9 @@ function showControls() {
   $('basemap').disabled = !navigator.onLine;
   $('basemap').title = navigator.onLine ? 'Calles de OpenStreetMap' : 'Las calles requieren conexión';
   $('basemap').setAttribute('aria-label',preferences.streets ? 'Ocultar calles' : 'Mostrar calles');
+  $('community-zones-toggle').setAttribute('aria-pressed',String(state.showCommunityZones));
+  $('community-zones-toggle').setAttribute('aria-label',state.showCommunityZones ? 'Ocultar zonas de otros corredores' : 'Mostrar zonas de otros corredores');
+  $('community-legend').hidden = !state.showCommunityZones;
   $('focus-metrics').hidden = !state.run;
   const detailsOpen = Boolean(state.run && !state.focusMetrics);
   $('run-return-metric').hidden = Boolean(state.run && !detailsOpen);
@@ -626,7 +678,58 @@ function openZone(zone) {
   map.showZone(zone);
 }
 
-function isZonePublished(zone) { return community.zones.some(item => item.owner_id === owner && item.id === zone.id); }
+function isZonePublished(zone) { return community.publishedIds.has(zone.id); }
+function zoneSyncStatus(zone) {
+  if (isZonePublished(zone)) return 'Publicada · visible para otros corredores';
+  if (readZonePublicationQueue().some(item=>item.owner_id===owner && item.zone?.id===zone.id)) return 'Pendiente de publicación · se enviará al recuperar conexión';
+  const run = history.runs.find(item => item.zoneId === zone.id && item.mode === 'gps');
+  if (!isAuthenticated()) return 'Guardada en este dispositivo · pendiente de importar';
+  if (run?.pending) return 'Pendiente de sincronización';
+  if (!run) return 'Guardada localmente · sin carrera asociada';
+  return 'Pendiente de publicación';
+}
+function readZonePublicationQueue() {
+  try {
+    const rows=JSON.parse(localStorage.getItem(ZONE_PUBLICATION_QUEUE) || '[]');
+    return Array.isArray(rows) ? rows.filter(item=>item && typeof item.owner_id==='string' && typeof item.publish==='boolean' && saneZone(item.zone)) : [];
+  } catch { return []; }
+}
+function writeZonePublicationQueue(rows) {
+  try {
+    localStorage.setItem(ZONE_PUBLICATION_QUEUE,JSON.stringify(rows));
+    return JSON.parse(localStorage.getItem(ZONE_PUBLICATION_QUEUE) || 'null')?.length===rows.length;
+  } catch { return false; }
+}
+function queueZonePublication(zone,publish) {
+  const rows=readZonePublicationQueue().filter(item=>!(item.owner_id===owner && item.zone.id===zone.id));
+  rows.push({owner_id:owner,zone:{...zone},publish,queued_at:Date.now()});
+  return writeZonePublicationQueue(rows);
+}
+async function processZonePublicationQueue() {
+  if (zoneQueueBusy || !isAuthenticated() || !navigator.onLine) return;
+  zoneQueueBusy=true;
+  let failed=false, changed=false;
+  try {
+    const actor=owner;
+    for (const item of readZonePublicationQueue().filter(entry=>entry.owner_id===actor)) {
+      try {
+        await publishZone(item.zone,item.publish);
+        const remaining=readZonePublicationQueue().filter(entry=>!(entry.owner_id===item.owner_id && entry.zone.id===item.zone.id));
+        if (!writeZonePublicationQueue(remaining)) throw Error('No se pudo guardar el estado de sincronización.');
+        changed=true;
+      } catch { failed=true; break; }
+    }
+    if (changed && owner===actor) {
+      await refreshMyPublishedZones();
+      await refreshCommunityZones(true);
+      if (state.view==='historial') renderHistory();
+    }
+    if (failed && owner===actor && navigator.onLine) {
+      zoneQueueRetryCount+=1;
+      setTimeout(()=>void processZonePublicationQueue(),Math.min(60_000,2_000*2**Math.min(zoneQueueRetryCount-1,5)));
+    } else if (!failed) zoneQueueRetryCount=0;
+  } finally { zoneQueueBusy=false; }
+}
 function openZoneSharing(zone) {
   zoneForSharing = zone;
   const gpsZone = history.gps.some(item => item.id === zone.id);
@@ -638,20 +741,55 @@ function openZoneSharing(zone) {
   $('zone-share-modal').showModal();
 }
 async function refreshCommunityZones(force=false) {
-  if (community.loading || (!force && Date.now()-community.fetchedAt < 60000)) return;
+  if (!map.width || !map.height || !navigator.onLine) {
+    community.error = !navigator.onLine;
+    updateCommunityStatus();
+    return;
+  }
+  const bounds = map.getBounds();
+  const boundsKey = [bounds.south,bounds.west,bounds.north,bounds.east].map(value=>Number(value).toFixed(3)).join(':');
+  if (!force && boundsKey === community.lastBounds && Date.now()-community.fetchedAt < 60000) return;
+  communityRequest?.abort();
+  const controller = new AbortController();
+  communityRequest = controller;
   community.loading = true;
+  updateCommunityStatus();
   try {
-    const rows = await fetchCommunityZones();
+    const rows = await fetchCommunityZones(bounds,controller.signal);
+    if (communityRequest !== controller) return;
     community.zones = rows.map(row => ({id:row.zone_id,owner_id:row.owner_id,name:row.alias || 'Corredor',alias:row.alias || 'Corredor',area:Number(row.area),newArea:Number(row.new_area),points:row.points,date:Date.parse(row.created_at) || Date.now()})).filter(saneZone);
     community.fetchedAt = Date.now();
+    community.lastBounds = boundsKey;
     community.error = false;
-  } catch { community.error = true; }
+  } catch (error) { if (error?.name !== 'AbortError' && communityRequest === controller) community.error = true; }
   finally {
+    if (communityRequest !== controller) return;
+    communityRequest = null;
     community.loading = false;
     drawMap();
     $('community-legend').hidden = !state.showCommunityZones;
+    updateCommunityStatus();
     if (state.view === 'historial') renderHistory();
   }
+}
+function updateCommunityStatus() {
+  const status = $('community-status');
+  const retry = $('community-retry');
+  if (!status || !retry) return;
+  const rivalCount = community.zones.filter(zone => zone.owner_id !== owner).length;
+  status.textContent = community.loading ? 'Cargando territorios…'
+    : community.error ? 'No se pudieron cargar los territorios'
+      : rivalCount ? `${rivalCount} zonas de otros corredores`
+        : 'No hay zonas rivales en esta área';
+  retry.hidden = !community.error;
+}
+async function refreshMyPublishedZones() {
+  if (!isAuthenticated()) { community.publishedIds = new Set(); return; }
+  try {
+    const rows = await myPublishedZoneIds();
+    community.publishedIds = new Set(rows.map(row=>row.zone_id));
+    if (state.view === 'historial') renderHistory();
+  } catch (error) { handleAuthFailure(error); }
 }
 async function toggleCommunityZones() {
   state.showCommunityZones = !state.showCommunityZones;
@@ -672,17 +810,37 @@ async function toggleZonePublication() {
   }
   const publishing = !isZonePublished(zone);
   const button = $('zone-publish-toggle');
+  if (!navigator.onLine) {
+    if (!queueZonePublication(zone,publishing)) {
+      $('zone-share-status').textContent='No se pudo guardar la publicación pendiente. Libera espacio en el dispositivo e inténtalo de nuevo.';
+      return;
+    }
+    $('zone-share-status').textContent=publishing
+      ? 'Zona guardada localmente. Se publicará automáticamente al recuperar conexión.'
+      : 'Retirada guardada localmente. Se sincronizará al recuperar conexión.';
+    button.textContent='Pendiente de conexión';
+    button.disabled=false;
+    renderHistory();
+    $('zone-share-modal').close();
+    return;
+  }
   button.disabled = true;
-  $('zone-share-status').textContent = publishing ? 'Sincronizando y publicando el contorno…' : 'Retirando la publicación…';
+  $('zone-share-status').textContent = publishing ? 'Publicando solo el contorno…' : 'Retirando la publicación…';
   try {
-    if (publishing && !(await synchronize())) throw Error('No se pudo sincronizar. Revisa tu conexión y vuelve a intentarlo.');
-    const ok = await publishZone(zone.id,publishing);
-    if (!ok) throw Error('No encontramos esa zona sincronizada. Importa primero tus carreras locales desde Perfil.');
+    const ok = await publishZone(zone,publishing);
+    if (!ok) throw Error('No se pudo publicar esta zona. Revisa la conexión e inténtalo de nuevo.');
     await refreshCommunityZones(true);
+    await refreshMyPublishedZones();
     $('zone-share-status').textContent = publishing ? 'Zona publicada. Otros corredores ya pueden verla en rojo.' : 'Publicación retirada. La zona solo vuelve a ser visible para ti.';
     $('zone-publish-toggle').textContent = publishing ? 'Retirar publicación' : 'Publicar zona';
     if (state.view === 'historial') renderHistory();
-  } catch (error) { $('zone-share-status').textContent = error.message || 'No se pudo actualizar la publicación. Inténtalo de nuevo.'; }
+  } catch (error) {
+    if (queueZonePublication(zone,publishing)) {
+      $('zone-share-status').textContent='El cambio quedó guardado localmente y se reintentará automáticamente.';
+      if (state.view==='historial') renderHistory();
+      if (navigator.onLine) setTimeout(()=>void processZonePublicationQueue(),2_000);
+    } else $('zone-share-status').textContent = error.message || 'No se pudo actualizar la publicación. Inténtalo de nuevo.';
+  }
   finally { button.disabled = false; }
 }
 
@@ -712,7 +870,7 @@ function renderHistory() {
   });
   $('activity-list').replaceChildren(...(activities.length ? activities : [node('p','empty-state','Aquí aparecerán tus carreras al terminarlas.')]));
   const zones = history[state.mode].map(zone => activitySummary(zone.name,
-    `${dates.format(zone.date)} · ${formatArea(zone.newArea)} nuevos · ${isZonePublished(zone) ? 'Publicada' : 'Solo tú'}`,formatArea(zone.area),'pin',() => openZoneSharing(zone)));
+    `${dates.format(zone.date)} · ${formatArea(zone.newArea)} nuevos · ${zoneSyncStatus(zone)}`,formatArea(zone.area),'pin',() => openZoneSharing(zone)));
   $('zone-list').replaceChildren(...(zones.length ? zones : [node('p','empty-state','Aún no tienes zonas conquistadas.')]));
 }
 
@@ -851,7 +1009,7 @@ function navigate(section) {
   } else if (view === 'ranking') {
     void refreshClub();
   } else if (view === 'estadisticas') renderStats();
-  else if (view === 'historial') { renderHistory(); void refreshCommunityZones(); }
+  else if (view === 'historial') { renderHistory(); void refreshCommunityZones(); void refreshMyPublishedZones(); }
   else if (view === 'perfil') {
     renderProfile();
     void loadOwn();
@@ -1158,6 +1316,7 @@ function setStreets(enabled) {
 }
 $('basemap').addEventListener('click',() => setStreets(!preferences.streets));
 $('community-zones-toggle').addEventListener('click',() => void toggleCommunityZones());
+$('community-retry').addEventListener('click',() => void refreshCommunityZones(true));
 $('zone-publish-toggle').addEventListener('click',() => void toggleZonePublication());
 $('zone-open-map').addEventListener('click',() => { if (!zoneForSharing) return; $('zone-share-modal').close(); openZone(zoneForSharing); });
 $('zone-share-close').addEventListener('click',() => $('zone-share-modal').close());
@@ -1237,9 +1396,19 @@ window.setInterval(() => {
 restoreDraft();
 map.setMode(state.mode,preferences.follow);
 map.setStreets(preferences.streets && navigator.onLine);
+map.onViewportChange = () => {
+  if (!state.showCommunityZones) return;
+  clearTimeout(communityRefreshTimer);
+  communityRefreshTimer = setTimeout(() => void refreshCommunityZones(),650);
+};
+void watchSharedZones(() => {
+  clearTimeout(communityRefreshTimer);
+  communityRefreshTimer = setTimeout(() => void refreshCommunityZones(true),350);
+}).catch(() => {});
 if (new URLSearchParams(location.hash.slice(1)).has('access_token')) window.history.replaceState(null,'','#perfil');
 navigate(window.location.hash.slice(1));
 void refreshCommunityZones(true);
+void refreshMyPublishedZones();
 showControls();
 showMetrics();
 showTerritory();
@@ -1381,17 +1550,21 @@ function renderAccount() {
     ? (authUser.email ? `${authUser.email} · ` : '')+(history.runs.some(run=>run.pending && run.user_id===owner)?'Carreras pendientes de sincronizar.':'Carreras y perfil listos para sincronizar.')
     : authExpired?'Tu sesión caducó. Vuelve a iniciar sesión para sincronizar.'
     :'Tus carreras se guardan en este dispositivo. Inicia sesión para sincronizarlas.';
+  if (localMigration.runs || localMigration.zones) $('account-status').textContent += ` · Datos locales comprobados: ${localMigration.runs} carreras, ${localMigration.zones} territorios.`;
+  if (localMigration.backups.length) $('account-status').textContent += ' Se preservó una copia antes de corregir datos antiguos.';
+  if (localMigration.blocked.size) $('account-status').textContent += ' Una copia antigua se conservó porque no pudo verificarse la migración.';
   $('account-open').hidden=active;
   $('account-sync').hidden=!active;
-  $('account-import').hidden=!active || !loadHistory(GUEST_STORE).runs.length;
+  const guestData = loadHistory(GUEST_STORE);
+  $('account-import').hidden=!active || !(guestData.runs.length || guestData.gps.length);
   $('account-logout').hidden=!active;
   $('account-delete').hidden=!active;
 }
 
-function scheduleSync() {
+function scheduleSync(delay=600) {
   if (!isAuthenticated() || transition || !navigator.onLine) return;
   clearTimeout(syncTimer);
-  syncTimer=setTimeout(()=>void synchronize(),600);
+  syncTimer=setTimeout(()=>void synchronize(),delay);
 }
 
 async function synchronize() {
@@ -1436,6 +1609,7 @@ async function synchronize() {
         renderStats();
       }
       saveHistory();
+      renderHistory();
       if (result.settings && new Date(result.settings.updated_at)>new Date(preferences.profileAt || 0)) {
         const data=result.settings.payload;
         Object.assign(preferences,{
@@ -1450,7 +1624,9 @@ async function synchronize() {
         if (!$('profile-edit').open) renderProfile();
               renderRoutine();
       }
-      $('account-status').textContent='Tus carreras y perfil están sincronizados.';
+      const recoveredZones=result.results.filter(row=>saneZone(row.zone)).length;
+      $('account-status').textContent=`Sincronización completa: ${result.results.length} carreras y ${recoveredZones} territorios revisados.`;
+      syncRetryCount=0;
       if (state.view==='ranking' && state.mode==='gps') void refreshClub();
       renderAccount();
       return true;
@@ -1461,7 +1637,13 @@ async function synchronize() {
         renderAccount();
         updateShareForm();
         $('account-status').textContent='Tu sesión caducó. Vuelve a iniciar sesión para sincronizar.';
-      } else $('account-status').textContent=authFeedback(error);
+      } else {
+        $('account-status').textContent=authFeedback(error);
+        if (navigator.onLine && isAuthenticated()) {
+          syncRetryCount += 1;
+          scheduleSync(Math.min(60_000,2_000 * 2 ** Math.min(syncRetryCount-1,5)));
+        }
+      }
       return false;
     }
   })();
@@ -1472,12 +1654,16 @@ function guestRunCount() {
   return loadHistory(GUEST_STORE).runs.length;
 }
 
+function guestZoneCount() {
+  return loadHistory(GUEST_STORE).gps.length;
+}
+
 function maybeOfferGuestImport() {
-  if (!isAuthenticated() || !guestRunCount()) return;
+  if (!isAuthenticated() || !(guestRunCount() || guestZoneCount())) return;
   let decision='';
   try { decision=localStorage.getItem(importDecisionKey(owner)) || ''; } catch {}
   if (decision) return;
-  $('import-runs-message').textContent=`Tienes ${guestRunCount()} carreras guardadas en este dispositivo. ¿Deseas importarlas a tu cuenta?`;
+  $('import-runs-message').textContent=`Hay ${guestRunCount()} carreras y ${guestZoneCount()} territorios guardados en este dispositivo. Se conservarán aquí y puedes importar una copia a tu cuenta. ¿Continuar?`;
   if (!$('import-runs-modal').open) $('import-runs-modal').showModal();
 }
 
@@ -1537,13 +1723,17 @@ async function handleAuthEvent(event,session) {
     const hasIntent=(()=>{try{return Boolean(sessionStorage.getItem('post_auth_intent')||sessionStorage.getItem('raztro_return_tab'));}catch{return false;}})();
     const redirected=cleanAuthRedirect();
     if (hasIntent || redirected) restorePostAuthIntent();
+    void refreshMyPublishedZones();
+    void processZonePublicationQueue();
     if (event==='SIGNED_IN' || (event==='INITIAL_SESSION' && oldOwner!==nextUser.id)) maybeOfferGuestImport();
     scheduleSync();
   } else if (event==='SIGNED_OUT') {
     authExpired=false;
+    community.publishedIds=new Set();
     clearTimeout(syncTimer);
     renderAccount();
     updateShareForm();
+    if (state.view==='historial') renderHistory();
     if (state.view==='ranking') void refreshClub();
   }
 }
@@ -1766,6 +1956,6 @@ $('erase-data').onclick=async ()=>{
   } catch (error) { handleAuthFailure(error); notice.textContent='El borrado no se completó. '+authFeedback(error); }
   finally { transition=false; }
 };
-window.addEventListener('online',()=>{ beginAuth(); scheduleSync(); });
+window.addEventListener('online',()=>{ beginAuth(); scheduleSync(); void processZonePublicationQueue(); });
 renderAccount();
 beginAuth();

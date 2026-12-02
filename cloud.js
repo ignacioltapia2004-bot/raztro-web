@@ -167,14 +167,29 @@ export async function shareMark(alias,publish) {
   return requireData(await client.rpc('raztro_publish',{p_alias:alias,p_publish:publish}));
 }
 
-export async function communityZones() {
+export async function communityZones(bounds,signal) {
   const client = await database();
-  return requireData(await client.from('shared_zones').select('zone_id,owner_id,alias,area,new_area,points,created_at').order('created_at',{ascending:false}).limit(150));
+  return requireData(await client.rpc('raztro_public_zones',{
+    p_south:bounds.south,p_west:bounds.west,p_north:bounds.north,p_east:bounds.east,
+  }).abortSignal(signal));
 }
 
-export async function publishZone(zoneId,publish) {
+export async function myPublishedZoneIds() {
   const {client} = await authenticatedClient();
-  return requireData(await client.rpc('raztro_publish_zone',{p_zone_id:zoneId,p_publish:publish}));
+  return requireData(await client.rpc('raztro_my_published_zones'));
+}
+
+export async function watchSharedZones(callback) {
+  const client = await database();
+  const channel = client.channel('raztro-shared-zones')
+    .on('postgres_changes',{event:'*',schema:'public',table:'shared_zones'},callback)
+    .subscribe();
+  return () => { void client.removeChannel(channel); };
+}
+
+export async function publishZone(zone,publish) {
+  const {client} = await authenticatedClient();
+  return requireData(await client.rpc('raztro_publish_recovered_zone',{p_zone:zone,p_publish:publish}));
 }
 
 export async function ownMark() {

@@ -116,6 +116,7 @@ export class GameMap {
     this.center = TEMUCO;
     this.follow = true;
     this.streets = false;
+    this.onViewportChange = null;
     this.data = { zones: [], active: [], selected: null, runStatus: 'idle' };
 
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -159,6 +160,7 @@ export class GameMap {
         drag={id,x:point.x,y:point.y};
         pinch=null;
       }
+      this.onViewportChange?.(this.getBounds());
     };
     for (const name of ['pointerup','pointercancel','lostpointercapture']) canvas.addEventListener(name,endPointer);
     canvas.addEventListener('wheel', (event) => {
@@ -177,6 +179,7 @@ export class GameMap {
     this.canvas.height = Math.round(rect.height * scale);
     this.ctx.setTransform(scale,0,0,scale,0,0);
     this.draw();
+    this.onViewportChange?.(this.getBounds());
   }
 
   setMode(mode, follow = true) {
@@ -189,6 +192,7 @@ export class GameMap {
   changeZoom(direction) {
     this.gpsZoom = Math.min(19, Math.max(12,this.gpsZoom+direction));
     this.draw();
+    this.onViewportChange?.(this.getBounds());
   }
 
   pan(dx, dy) {
@@ -197,6 +201,7 @@ export class GameMap {
     const size = TILE * 2 ** this.gpsZoom;
     this.center = geoFromMercator(x-dx/size, Math.max(0, Math.min(1,y-dy/size)));
     this.draw();
+    this.onViewportChange?.(this.getBounds());
   }
 
   setStreets(enabled) {
@@ -210,6 +215,7 @@ export class GameMap {
     this.gpsZoom = this.data.fix ? this.zoomForFix(this.data.fix) : 16;
     this.center = this.data.fix ?? points?.at(-1) ?? this.data.zones[0]?.points[0] ?? TEMUCO;
     this.draw();
+    this.onViewportChange?.(this.getBounds());
   }
 
   zoomForFix(fix) {
@@ -235,10 +241,24 @@ export class GameMap {
     const targetMetersPerPixel = diagonal / (Math.min(this.width,this.height)*.7);
     while (this.gpsZoom > 12 && this.metersPerPixel() < targetMetersPerPixel) this.gpsZoom -= 1;
     this.draw();
+    this.onViewportChange?.(this.getBounds());
   }
 
   metersPerPixel() {
     return (40_075_016.7 * Math.cos(this.center.lat*RAD)) / (TILE * 2 ** this.gpsZoom);
+  }
+
+  getBounds() {
+    const [x,y] = mercator(this.center);
+    const world = TILE * 2 ** this.gpsZoom;
+    const northWest = geoFromMercator(x-this.width/(2*world),y-this.height/(2*world));
+    const southEast = geoFromMercator(x+this.width/(2*world),y+this.height/(2*world));
+    return {
+      south: Math.min(northWest.lat,southEast.lat),
+      west: northWest.lon,
+      north: Math.max(northWest.lat,southEast.lat),
+      east: southEast.lon,
+    };
   }
 
   position(point) {
@@ -249,6 +269,7 @@ export class GameMap {
   }
 
   update(data) {
+    const previousCenter = this.center;
     const firstFix = !this.data.fix && data.fix;
     this.data = data;
     if (this.follow || firstFix) {
@@ -257,6 +278,8 @@ export class GameMap {
       if (firstFix) this.gpsZoom = this.zoomForFix(data.fix);
     }
     this.draw();
+    if (this.center !== previousCenter && (this.center.lat !== previousCenter.lat || this.center.lon !== previousCenter.lon))
+      this.onViewportChange?.(this.getBounds());
   }
 
   drawTiles() {
@@ -325,12 +348,13 @@ export class GameMap {
     ctx.fillStyle = vignette;
     ctx.fillRect(0,0,width,height);
 
+    for (const zone of data.communityZones ?? []) {
+      const ownZone = zone.owner_id === data.ownerId;
+      paintPolygon(ctx, zone.points.map(p => this.position(p)), ownZone ? '#c7df6785' : '#ff5262', ownZone ? '#c1e64524' : '#ff52622b', !ownZone);
+    }
     for (const zone of data.zones) {
       const isSelected = data.selected?.id === zone.id;
       paintPolygon(ctx, zone.points.map(p => this.position(p)), isSelected ? '#eeffac' : '#c7df6785', isSelected ? '#d4fa555e' : '#c1e64524');
-    }
-    for (const zone of data.communityZones ?? []) {
-      paintPolygon(ctx, zone.points.map(p => this.position(p)), '#ff5262', '#ff52622b', true);
     }
 
     const active = data.active.map(p => this.position(p));
