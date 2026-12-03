@@ -1,3 +1,5 @@
+import { routes, routeById, suggestions } from './routes.js';
+import { buildGpx } from './gpx.js';
 import { sessionAccount, watchAuth, changeAccount, signInWithProvider, requestPasswordReset, updatePassword, rankRows, ownMark, shareMark, syncRuns, eraseCloud, deleteOwnAccount, communityZones as fetchCommunityZones, myPublishedZoneIds, watchSharedZones, publishZone } from './cloud.js';
 import { smoothFix, currentPace, segmentCalories, stickerImage, readRoutine, routineCalendar, enableRoutineNotifications, downloadBlob, uuidV4 } from './run-tools.js';
 import { readWeight } from './training.js';
@@ -402,6 +404,7 @@ function switchLocalOwner(nextOwner) {
   showMetrics();
   showTerritory();
   if (!state.run) restoreDraft();
+  renderRouteOptions();
   return true;
 }
 
@@ -508,10 +511,86 @@ function currentFixAge() {
   return live.fix ? Math.max(0,Date.now()-live.fix.timestamp) : null;
 }
 
+const routeUI = { id:null, visible:true };
+function setLayersFromStorage() {
+  try {
+    routeUI.visible = localStorage.getItem('raztro-layer-routes') !== 'off';
+    state.showCommunityZones = localStorage.getItem('raztro-layer-zones') !== 'off';
+  } catch {}
+}
+function routeFavorites() {
+  try {
+    const ids=JSON.parse(localStorage.getItem('raztro-route-favorites:'+(owner ?? 'guest')));
+    return Array.isArray(ids) ? ids.filter(routeById) : [];
+  } catch { return []; }
+}
+function renderRouteOptions() {
+  const active=Boolean(state.run);
+  $('routes-panel').hidden=active;
+  $('routes-body').hidden=!routeUI.visible;
+  $('routes-toggle').setAttribute('aria-pressed',String(routeUI.visible));
+  $('routes-toggle').textContent=routeUI.visible ? 'Rutas: visibles' : 'Rutas: ocultas';
+  const choices=suggestions($('time-goal').value);
+  const selected=routeById(routeUI.id);
+  const favs=routeFavorites();
+  const list=$('routes-list');
+  list.replaceChildren(...choices.map(route=>{
+    const button=node('button','quiet-button',route.title+' · '+formatDistance(route.length)+' · ~'+route.minutes+' min');
+    button.type='button';
+    button.setAttribute('aria-pressed',String(route.id===routeUI.id));
+    button.addEventListener('click',()=>selectRoute(route));
+    return button;
+  }));
+  if(!choices.length)list.append(node('p','page-note','No hay una ruta de este catálogo para ese tiempo. Puedes correr libre.'));
+  $('route-detail').hidden=!selected;
+  $('route-actions').hidden=!selected;
+  if(selected){
+    const d=live.fix && live.fix.accuracy<=START_ACCURACY && currentFixAge()<=STALE_AFTER ? ' · Inicio a '+formatDistance(distance(live.fix,selected.points[0]))+' en línea recta' : '';
+    $('route-detail').textContent=selected.start+' · '+formatDistance(selected.length)+' · aprox. '+selected.minutes+' min a 7 min/km'+d+'. Comprueba el acceso y las condiciones.';
+    $('route-save').setAttribute('aria-pressed',String(favs.includes(selected.id)));
+    $('route-save').textContent=favs.includes(selected.id)?'Quitar de favoritas':'Guardar favorita';
+  }
+  $('route-favorites').replaceChildren(...favs.map(id=>{
+    const route=routeById(id);
+    const button=node('button','quiet-button',route.title);
+    button.type='button';
+    button.disabled=active;
+    button.addEventListener('click',()=>{
+      if(state.run)return;
+      if(!suggestions($('time-goal').value).some(x=>x.id===route.id))$('time-goal').value='0';
+      go('inicio'); selectRoute(route);
+    });
+    return button;
+  }));
+  if(!favs.length)$('route-favorites').append(node('p','page-note','Guarda una sugerencia desde Inicio para repetirla aquí.'));
+}
+function selectRoute(route) {
+  if(state.run)return;
+  routeUI.id=route.id;
+  routeUI.visible=true;
+  try {localStorage.setItem('raztro-layer-routes','on');} catch {}
+  state.selected=null;
+  renderRouteOptions(); drawMap(); map.showZone(route);
+}
+function offerGpx(run,button,status) {
+  button.hidden=!(run.mode==='gps' && run.points?.length);
+  $('gpx-privacy').hidden=button.hidden;
+  button.onclick=()=>{
+    const gpx=buildGpx(run);
+    if(!gpx){status.textContent='No hay puntos GPS válidos para exportar.';return;}
+    downloadBlob(new Blob([gpx],{type:'application/gpx+xml'}),'raztro-carrera.gpx');
+    status.textContent='Archivo GPX preparado. Tú decides si lo compartes.';
+  };
+}
+
 function drawMap() {
   const age = currentFixAge();
   map.update({
-    zones: history[state.mode],
+    zones: state.showCommunityZones ? history[state.mode] : state.selected ? history[state.mode].filter(zone=>zone.id===state.selected.id) : [],
+    suggested: routeUI.visible && !state.selected ? (state.run
+      ? routes.filter(route=>route.id===state.run.routeId)
+      : (routeUI.id ? routes.filter(route=>route.id===routeUI.id) : suggestions($('time-goal').value))
+      ).map(route=>({...route,selected:route.id===(state.run?.routeId ?? routeUI.id)})) : [],
     active: state.run?.points ?? state.last?.points ?? [],
     preview: [],
     runStatus: state.run ? 'running' : state.last ? 'ended' : 'idle',
@@ -635,6 +714,7 @@ function renderRunAction() {
 function showControls() {
   const run = state.run;
   $('time-goal-picker').hidden = Boolean(run);
+  $('routes-panel').hidden = Boolean(run);
   $('time-goal-cue').hidden = !run?.halfway;
   $('run-pause').hidden = !run || Boolean(run.finalized || run.limit);
   $('run-pause').textContent = run?.hiddenAt != null ? 'Reanudar' : 'Pausar';
@@ -650,7 +730,7 @@ function showControls() {
   $('basemap').title = navigator.onLine ? 'Calles de OpenStreetMap' : 'Las calles requieren conexión';
   $('basemap').setAttribute('aria-label',preferences.streets ? 'Ocultar calles' : 'Mostrar calles');
   $('community-zones-toggle').setAttribute('aria-pressed',String(state.showCommunityZones));
-  $('community-zones-toggle').setAttribute('aria-label',state.showCommunityZones ? 'Ocultar zonas de otros corredores' : 'Mostrar zonas de otros corredores');
+  $('community-zones-toggle').setAttribute('aria-label','Zonas');
   $('community-legend').hidden = !state.showCommunityZones;
   $('focus-metrics').hidden = !state.run;
   const detailsOpen = Boolean(state.run && !state.focusMetrics);
@@ -806,8 +886,10 @@ async function refreshMyPublishedZones() {
 }
 async function toggleCommunityZones() {
   state.showCommunityZones = !state.showCommunityZones;
+  try {localStorage.setItem('raztro-layer-zones',state.showCommunityZones?'on':'off');} catch {}
+  drawMap();
   $('community-zones-toggle').setAttribute('aria-pressed',String(state.showCommunityZones));
-  $('community-zones-toggle').setAttribute('aria-label',state.showCommunityZones ? 'Ocultar zonas de otros corredores' : 'Mostrar zonas de otros corredores');
+  $('community-zones-toggle').setAttribute('aria-label','Zonas');
   $('community-legend').hidden = !state.showCommunityZones;
   if (state.showCommunityZones) await refreshCommunityZones();
   drawMap();
@@ -875,11 +957,12 @@ function activitySummary(title, subtitle, value, symbol, click) {
 function renderHistory() {
   const zonesById = new Map(history[state.mode].map(zone => [zone.id,zone]));
   const activities = history.runs.filter(run => run.mode === state.mode).map(run => {
+    const route = typeof run.routeId === 'string' ? routeById(run.routeId) : null;
     const zone = zonesById.get(run.zoneId);
-    return activitySummary(run.name,
+    return activitySummary(route?.title ?? run.name,
       `${dates.format(run.date)} · ${zone ? 'Zona conquistada' : 'Actividad registrada'}${run.calories > 0 ? ` · ${number.format(run.calories)} kcal est.` : ''}`,
       `${formatClock(run.elapsed)} / ${formatDistance(run.length)}`,
-      'activity',zone ? () => openZone(zone) : null);
+      'activity',run.points?.length ? () => { const replay={...run,zone,savedMessage:run.pending?'Guardada aquí · Sincronización pendiente':'Guardada'}; state.last=replay; showSummary(replay); } : zone ? () => openZone(zone) : null);
   });
   $('activity-list').replaceChildren(...(activities.length ? activities : [node('p','empty-state','Aquí aparecerán tus carreras al terminarlas.')]));
   const zones = history[state.mode].map(zone => activitySummary(zone.name,
@@ -1018,10 +1101,11 @@ function navigate(section) {
     else link.removeAttribute('aria-current');
   }
   if (view === 'inicio') {
+    renderRouteOptions();
     if (state.showCommunityZones) void refreshCommunityZones();
   } else if (view === 'ranking') {
     void refreshClub();
-  } else if (view === 'estadisticas') renderStats();
+  } else if (view === 'estadisticas') { renderStats();renderRouteOptions(); }
   else if (view === 'historial') { renderHistory(); void refreshCommunityZones(); void refreshMyPublishedZones(); }
   else if (view === 'perfil') {
     renderProfile();
@@ -1067,7 +1151,7 @@ function endRun(message, tone) {
       elapsed:run.elapsed, points:run.points, zoneId:run.zone?.id ?? null,
       calories:run.calories ? Math.round(run.calories) : null,
       client_run_id:run.client_run_id, user_id:owner, pending:Boolean(owner && run.mode==='gps'),
-      hasGap:Boolean(run.hasGap),
+      hasGap:Boolean(run.hasGap), routeId:run.routeId ?? null,
     };
     const next = {...history, runs:[record,...history.runs.filter(row=>row.id!==run.id)]};
     if (run.zone && !history[run.mode].some(zone=>zone.id===run.zone.id)) next[run.mode]=[run.zone,...history[run.mode]];
@@ -1194,7 +1278,7 @@ function toggleRun() {
   if (!transition) askGps(startRun);
 }
 
-function startRun() {
+function startRun(route=null) {
   if (transition || state.run) return;
   state.selected = null;
   state.last = null;
@@ -1203,6 +1287,7 @@ function startRun() {
   go('inicio');
   const run = state.run = {
     id:crypto.randomUUID(), client_run_id:uuidV4(), mode:state.mode, raw:[], fixAfter:Date.now(), near:false,
+    routeId:route?.id ?? null,
     goalMinutes:[15,25,40].includes(Number($('time-goal').value)) ? Number($('time-goal').value) : 0,
     points: [], length: 0, left: false, timer: null,
     started: performance.now(), hiddenAt: null, calories: 0,
@@ -1358,6 +1443,29 @@ function setStreets(enabled) {
   showControls();
 }
 $('basemap').addEventListener('click',() => setStreets(!preferences.streets));
+$('time-goal').addEventListener('change',()=>{
+  if(!suggestions($('time-goal').value).some(route=>route.id===routeUI.id))routeUI.id=null;
+  renderRouteOptions();drawMap();
+});
+$('routes-toggle').addEventListener('click',()=>{
+  routeUI.visible=!routeUI.visible;
+  try {localStorage.setItem('raztro-layer-routes',routeUI.visible?'on':'off');} catch {}
+  renderRouteOptions();drawMap();
+});
+$('route-start').onclick=()=>{
+  const route=routeById(routeUI.id);
+  if(route && !state.run)askGps(()=>startRun(route));
+};
+$('route-save').onclick=()=>{
+  const route=routeById(routeUI.id);
+  if(!route || state.run)return;
+  const ids=routeFavorites();
+  const next=ids.includes(route.id)?ids.filter(id=>id!==route.id):[...ids,route.id];
+  try {localStorage.setItem('raztro-route-favorites:'+(owner ?? 'guest'),JSON.stringify(next));}
+  catch { $('route-detail').textContent='No se pudo guardar la favorita en este navegador.'; return; }
+  renderRouteOptions();
+};
+setLayersFromStorage();
 $('community-zones-toggle').addEventListener('click',() => void toggleCommunityZones());
 $('community-retry').addEventListener('click',() => void refreshCommunityZones(true));
 $('zone-publish-toggle').addEventListener('click',() => void toggleZonePublication());
@@ -1511,11 +1619,11 @@ function draftKey() { return DRAFT_KEY + ':' + (owner ?? 'guest'); }
 function saveDraft(run) {
   if (run.mode!=='gps') return false;
   const {id,client_run_id,points,length,left,near,calories,weight,circuit,goalMinutes,halfway,hasGap,
-    finalized,finishedAt,claimTerritory,limit}=run;
+    finalized,finishedAt,claimTerritory,limit,routeId}=run;
   try {
     localStorage.setItem(draftKey(),JSON.stringify({
       id,client_run_id,points,length,left,near,calories,weight,circuit,goalMinutes,halfway,hasGap,
-      finalized,finishedAt,claimTerritory,limit,elapsed:Math.min(elapsedTime(run),RULES.maxDuration),
+      finalized,finishedAt,claimTerritory,limit,routeId,elapsed:Math.min(elapsedTime(run),RULES.maxDuration),
     }));
     return true;
   } catch {
@@ -1568,6 +1676,7 @@ function showSummary(run) {
   const dialog=$('finish-summary');
   $('finish-save-state').textContent=run.savedMessage;
   $('finish-gap').hidden=!run.hasGap;
+  offerGpx(run,$('finish-gpx'),$('sticker-status'));
   const metrics=[
     ['Distancia',formatDistance(run.length)],['Ritmo promedio',averagePace(run)],
     ['Tiempo',formatClock(run.elapsed)],['Zona conquistada',formatArea(run.zone?.area ?? 0)],
@@ -2038,7 +2147,7 @@ $('erase-data').onclick=async ()=>{
   transition=true;
   try {
     if (isAuthenticated()) await eraseCloud();
-    for (const key of [STORE_KEY,SETTINGS_KEY,draftKey(),PRIVACY_KEY])
+    for (const key of [STORE_KEY,SETTINGS_KEY,draftKey(),PRIVACY_KEY,'raztro-route-favorites:'+(owner ?? 'guest')])
       localStorage.removeItem(key);
     location.reload();
   } catch (error) { handleAuthFailure(error); notice.textContent='El borrado no se completó. '+authFeedback(error); }
