@@ -1207,6 +1207,8 @@ function startRun() {
     weight: preferences.weight,
   };
   $('run-claim').checked=false;
+  $('resume-run-yes').hidden=false;
+  $('resume-run-finish').textContent='Finalizar y guardar';
   showControls();
   showMetrics();
   void syncWakeLock();
