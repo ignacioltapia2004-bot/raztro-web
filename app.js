@@ -574,10 +574,10 @@ function selectRoute(route) {
 }
 function offerGpx(run,button,status) {
   button.hidden=!(run.mode==='gps' && run.points?.length);
+  $('gpx-privacy').hidden=button.hidden;
   button.onclick=()=>{
     const gpx=buildGpx(run);
     if(!gpx){status.textContent='No hay puntos GPS válidos para exportar.';return;}
-    if(!window.confirm('El GPX contiene ubicaciones y horas registradas. ¿Quieres guardar el archivo?'))return;
     downloadBlob(new Blob([gpx],{type:'application/gpx+xml'}),'raztro-carrera.gpx');
     status.textContent='Archivo GPX preparado. Tú decides si lo compartes.';
   };
