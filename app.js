@@ -1061,7 +1061,7 @@ function endRun(message, tone) {
         };
       }
     }
-    saveDraft(run);
+    const draftSaved=saveDraft(run);
     const record = {
       id:run.id, mode:run.mode, name:'Carrera', date:run.finishedAt, length:run.length,
       elapsed:run.elapsed, points:run.points, zoneId:run.zone?.id ?? null,
@@ -1073,7 +1073,9 @@ function endRun(message, tone) {
     if (run.zone && !history[run.mode].some(zone=>zone.id===run.zone.id)) next[run.mode]=[run.zone,...history[run.mode]];
     if (!saveHistory(next)) {
       showControls();
-      setFeedback('No se pudo guardar. No empieces otra carrera: libera espacio y pulsa Reintentar guardado.','warn');
+      setFeedback(draftSaved
+        ? 'No se pudo guardar en el historial. Hay un borrador: libera espacio y pulsa Reintentar guardado.'
+        : 'No se pudo guardar ni actualizar el borrador. No cierres la app: libera espacio y pulsa Reintentar guardado.','warn');
       void syncWakeLock();
       return;
     }
@@ -1431,6 +1433,11 @@ window.setInterval(() => {
   renderFixAge(age);
   const stale = age > STALE_AFTER;
   if (stale !== wasStale) {
+    const run=state.run;
+    if (stale && run && run.hiddenAt == null && !run.finalized && run.points.length && !run.signalLost) {
+      interruptRun(run);
+      setFeedback('GPS interrumpido. El tiempo sigue; la distancia no aumenta.','warn');
+    }
     wasStale = stale;
     renderLocation();
     drawMap();
@@ -1502,7 +1509,7 @@ function askGps(action) {
 function draftKey() { return DRAFT_KEY + ':' + (owner ?? 'guest'); }
 
 function saveDraft(run) {
-  if (run.mode!=='gps') return;
+  if (run.mode!=='gps') return false;
   const {id,client_run_id,points,length,left,near,calories,weight,circuit,goalMinutes,halfway,hasGap,
     finalized,finishedAt,claimTerritory,limit}=run;
   try {
@@ -1510,8 +1517,10 @@ function saveDraft(run) {
       id,client_run_id,points,length,left,near,calories,weight,circuit,goalMinutes,halfway,hasGap,
       finalized,finishedAt,claimTerritory,limit,elapsed:Math.min(elapsedTime(run),RULES.maxDuration),
     }));
+    return true;
   } catch {
     setFeedback('No queda espacio para guardar nuevos puntos en este navegador.','warn');
+    return false;
   }
 }
 
@@ -1540,8 +1549,17 @@ function restoreDraft() {
   $('resume-run-yes').hidden=Boolean(draft.finalized || draft.limit);
   $('resume-run-finish').textContent=draft.finalized ? 'Reintentar guardado' : 'Finalizar y guardar';
   window.history.replaceState(null,'','#inicio');
-  setFeedback('Carrera recuperada. Elige si quieres reanudarla o finalizarla.','good');
-  $('resume-run-message').textContent=`Carrera guardada · ${formatClock(savedElapsed)} · ${formatDistance(draft.length)}. ¿Quieres reanudarla o finalizarla?`;
+  const progress = formatClock(savedElapsed) + ' · ' + formatDistance(draft.length);
+  if (draft.finalized) {
+    setFeedback('Guardado pendiente. Reintenta para añadir la carrera al historial.','warn');
+    $('resume-run-message').textContent='Borrador recuperado · ' + progress + '. La carrera aún no está en tu historial.';
+  } else if (draft.limit) {
+    setFeedback('Se alcanzó el límite de registro. Puedes guardar lo recuperado.','warn');
+    $('resume-run-message').textContent='Borrador recuperado · ' + progress + '. Finaliza para guardarlo en tu historial.';
+  } else {
+    setFeedback('Borrador recuperado. Puedes reanudar o finalizar.','good');
+    $('resume-run-message').textContent='Borrador recuperado · ' + progress + '. ¿Quieres reanudar o finalizar y guardar?';
+  }
   if (!$('resume-run-modal').open) $('resume-run-modal').showModal();
 }
 
@@ -1634,7 +1652,7 @@ async function synchronize() {
         run:{...run,pending:false}, zone:history.gps.find(zone=>zone.id===run.zoneId) ?? null,
       }));
       const profileStamp=preferences.profileAt;
-      const result=await syncRuns(pending,profileStamp ? {updated:profileStamp,payload:profileData(preferences)} : null);
+      const result=await syncRuns(pending,profileStamp ? {updated:profileStamp,payload:profileData(preferences)} : null,syncingOwner);
       if (owner!==syncingOwner || authUser?.id!==syncingOwner) return false;
       for (const id of new Set(pending.map(({run})=>run.id))) {
         const local=history.runs.find(run=>run.id===id);

@@ -1,6 +1,7 @@
 const URL = 'https://rzoaorucysyrivjyzhlh.supabase.co';
 const KEY = 'sb_publishable_hvLjR2Lf4Ln6RYb9lsd84Q__eQ6uF3U';
 let clientPromise;
+const loadSupabase = () => import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');
 let authSubscription;
 let authSnapshot = { user: null, session: null };
 const authListeners = new Set();
@@ -10,7 +11,7 @@ function appRedirectUrl() {
 }
 
 async function database() {
-  clientPromise ??= import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm')
+  clientPromise ??= loadSupabase()
     .then(({createClient}) => createClient(URL,KEY,{
       auth: {
         storageKey: 'raztro-auth',
@@ -123,7 +124,7 @@ async function authenticatedClient() {
   const user = data.session?.user;
   if (!user?.id) throw new Error('Inicia sesión para continuar.');
   authSnapshot = {event:'SESSION_CHECK',session:data.session,user};
-  return {client,user};
+  return {client,user,session:data.session};
 }
 
 export async function rankRows(order,signal) {
@@ -133,8 +134,15 @@ export async function rankRows(order,signal) {
   return data.map(row=>({...row,total:Number(row.total),zones:Number(row.zones),best:Number(row.best)}));
 }
 
-export async function syncRuns(pending,profile) {
-  const {client,user} = await authenticatedClient();
+export async function syncRuns(pending,profile,expectedOwner) {
+  const {user,session} = await authenticatedClient();
+  if (!expectedOwner || user.id !== expectedOwner || !session.access_token
+      || pending.some(({run})=>run.user_id !== expectedOwner)) {
+    throw new Error('Cambió la cuenta. La sincronización se detuvo; tus carreras siguen guardadas aquí.');
+  }
+  // Keep every request in this batch tied to the checked account, even if another tab changes the live session.
+  const {createClient} = await loadSupabase();
+  const client = createClient(URL,KEY,{accessToken:async()=>session.access_token});
   for (let first=0;first<pending.length;first+=12) {
     const rows=pending.slice(first,first+12).map(({run,zone})=>({
       id:run.id, client_run_id:run.client_run_id, owner_id:user.id,

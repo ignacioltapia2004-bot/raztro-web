@@ -21,8 +21,8 @@ export function trackFixStatus(previous, fix) {
   if (elapsed <= 0) return 'ignore';
   const segment = distance(previous, fix);
   const uncertainty = 3.5;
+  if (elapsed > STALE_AFTER / 1000) return 'gap';
   if (segment < uncertainty) return 'ignore';
-  if (elapsed > 35 && segment > 90) return 'gap';
   return segment > Math.max(26 + uncertainty, elapsed * 9) ? 'jump' : 'accept';
 }
 
@@ -82,7 +82,7 @@ export class LiveLocation {
       );
     } catch {
       this.#refreshing = false;
-      if (!this.fix) this.#report('unavailable');
+      if (!this.fix || Date.now()-this.fix.timestamp > STALE_AFTER) this.#report('unavailable');
     }
   }
 
@@ -112,7 +112,7 @@ export class LiveLocation {
     if (error.code === 1) {
       this.#clearWatch();
       this.#report('blocked');
-    } else if (!this.fix) {
+    } else {
       this.#report('unavailable');
     }
   }
