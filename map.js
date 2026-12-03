@@ -357,6 +357,24 @@ export class GameMap {
       paintPolygon(ctx, zone.points.map(p => this.position(p)), isSelected ? '#eeffac' : '#c7df6785', isSelected ? '#d4fa555e' : '#c1e64524');
     }
 
+    const suggested = data.suggested ?? [];
+    for (const route of suggested) {
+      const points = route.points.map(p=>this.position(p));
+      if (!points.length) continue;
+      ctx.save();
+      ctx.setLineDash(route.selected ? [] : [4,5]);
+      ctx.strokeStyle=route.selected ? '#62dfff' : '#62dfff96';
+      ctx.lineWidth=route.selected ? 4 : 2;
+      line(ctx,points);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle='#62dfff';
+      ctx.beginPath();
+      ctx.arc(...points[0],5,0,Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     const active = data.active.map(p => this.position(p));
     if (active.length && !data.selected) {
       ctx.lineCap = 'round';

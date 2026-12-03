@@ -76,7 +76,7 @@
     <dl class="rule-list" id="finish-metrics"></dl>
     <p class="page-note" id="sticker-status" role="status">En iPhone, toca Guardar en Fotos y luego elige “Guardar imagen” en la hoja para compartir.</p>
     <div class="pwa-actions"><button class="quiet-button" id="finish-view-route" type="button">Ver recorrido</button><button class="quiet-button" id="finish-view-zone" type="button" hidden>Ver zona</button></div>
-    <div class="pwa-actions"><button class="quiet-button" id="sticker-share" type="button" disabled>Compartir</button><button class="secondary-button" id="finish-close" type="button">Listo</button></div>
+    <div class="pwa-actions"><button class="quiet-button" id="sticker-share" type="button" disabled>Compartir</button><button class="quiet-button" id="finish-gpx" type="button" hidden>Exportar GPX</button><button class="secondary-button" id="finish-close" type="button">Listo</button></div>
   </dialog>
   <dialog id="pocket" aria-label="Modo Bolsillo"><div>
     <p class="clock" id="pocket-time">00:00</p><strong id="pocket-distance">0 m</strong>
@@ -128,7 +128,7 @@
               <button type="button" id="zoom-in" aria-label="Acercar mapa" title="Acercar" data-icon="plus"></button>
               <button type="button" id="zoom-out" aria-label="Alejar mapa" title="Alejar" data-icon="minus"></button>
               <button type="button" id="basemap" aria-label="Mostrar calles" aria-pressed="false" title="Calles"><span data-icon="layers"></span></button>
-              <button type="button" id="community-zones-toggle" aria-label="Ocultar zonas de otros corredores" aria-pressed="true" title="Zonas rivales"><span data-icon="users"></span></button>
+              <button type="button" id="community-zones-toggle" aria-label="Zonas" aria-pressed="true" title="Zonas"><span data-icon="users"></span></button>
             </div>
             <div class="community-legend" id="community-legend"><span class="community-dot"></span><span id="community-status">Zonas de otros corredores</span><button type="button" id="community-retry" class="quiet-button" hidden>Reintentar</button></div>
             <div class="map-scale" id="map-scale"><span>200 m</span></div>
@@ -138,7 +138,7 @@
 
         <div class="home-actions" aria-label="Acciones de carrera">
           <button type="button" class="start-button" id="run-button" data-running="false"><span class="start-icon" id="run-icon" data-icon="play"></span><span id="run-label">Correr libre</span></button>
-          <details id="time-goal-picker" class="run-options">
+          <details id="time-goal-picker" class="run-options" open>
             <summary>Tengo tiempo para una vuelta</summary>
             <label for="time-goal">Tiempo disponible</label>
             <select id="time-goal"><option value="0">Sin meta</option><option value="15">15 minutos</option><option value="25">25 minutos</option><option value="40">40 minutos</option></select>
@@ -150,6 +150,19 @@
           <p id="time-goal-cue" class="page-note" role="status" hidden>Vas en la mitad de tu tiempo. Si quieres volver al inicio, considera hacerlo ahora.</p>
           <p class="page-note" id="run-safety-note" role="status">Mantén RAZTRO abierta mientras corres. En iPhone, bloquear la pantalla puede pausar el GPS.</p>
         </div>
+        <section class="panel page-panel" id="routes-panel" aria-label="Rutas sugeridas">
+          <div class="panel-top"><h2>Rutas en Temuco</h2><button type="button" class="secondary-button" id="routes-toggle" aria-pressed="true">Rutas</button></div>
+          <div id="routes-body">
+            <p class="page-note">Opciones ida y vuelta sobre el mismo sendero de Isla Cautín. Trazado de mapa, no verificado en terreno.</p>
+            <div id="routes-list" class="pwa-actions"></div>
+            <p id="route-detail" class="page-note" role="status" hidden></p>
+            <div id="route-actions" class="pwa-actions" hidden>
+              <button id="route-start" class="secondary-button" type="button">Correr esta ruta</button>
+              <button id="route-save" class="quiet-button" type="button" aria-pressed="false">Guardar favorita</button>
+            </div>
+            <p class="page-note"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a></p>
+          </div>
+        </section>
         <div class="inspector">
           <section class="panel activity-panel" aria-labelledby="activity-title">
             <div class="panel-top"><h2 id="activity-title">Tu carrera</h2><span id="mode-status" class="status" data-tone="idle">Lista</span></div>
@@ -192,6 +205,7 @@
 
       <section class="page" data-view="estadisticas" aria-labelledby="page-title" hidden>
         <div class="summary-grid" id="summary-grid"></div>
+        <section class="panel page-panel" aria-label="Rutas favoritas"><h2>Rutas favoritas</h2><div id="route-favorites" class="pwa-actions"></div></section>
         <section class="panel page-panel" aria-labelledby="week-title">
           <div class="panel-top"><h2 id="week-title">Distancia · últimos 7 días</h2><strong id="week-total" class="panel-total">0 m</strong></div>
           <div id="week-chart" class="week-chart"></div>
