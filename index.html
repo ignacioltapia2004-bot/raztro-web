@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Raztro">
-  <meta name="description" content="Raztro registra tu carrera y convierte cada circuito cerrado en territorio.">
+  <meta name="description" content="Corre libre, guarda tu progreso y reclama territorios solo cuando quieras.">
   <title>Raztro</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/raztro.svg" type="image/svg+xml">
@@ -71,10 +71,12 @@
   </dialog>
   <dialog id="finish-summary" class="panel page-panel raztro-dialog" aria-labelledby="summary-title">
     <h2 id="summary-title">Resumen de carrera</h2>
+    <p id="finish-save-state" class="status" data-tone="good" role="status"></p>
+    <p class="page-note" id="finish-gap" hidden>Hubo un tramo sin registro. No se incluyó en la distancia.</p>
     <dl class="rule-list" id="finish-metrics"></dl>
     <p class="page-note" id="sticker-status" role="status">En iPhone, toca Guardar en Fotos y luego elige “Guardar imagen” en la hoja para compartir.</p>
     <div class="pwa-actions"><button class="quiet-button" id="finish-view-route" type="button">Ver recorrido</button><button class="quiet-button" id="finish-view-zone" type="button" hidden>Ver zona</button></div>
-    <div class="pwa-actions"><button class="secondary-button" id="sticker-share" type="button" disabled>Guardar PNG en Fotos</button><button class="quiet-button" id="sticker-share-jpg" type="button" disabled>Guardar JPG en Fotos</button><button class="quiet-button" id="sticker-png" type="button" disabled>Descargar PNG</button><button class="quiet-button" id="sticker-jpg" type="button" disabled>Descargar JPG</button><button class="quiet-button" id="finish-close" type="button">Cerrar</button></div>
+    <div class="pwa-actions"><button class="quiet-button" id="sticker-share" type="button" disabled>Compartir</button><button class="secondary-button" id="finish-close" type="button">Listo</button></div>
   </dialog>
   <dialog id="pocket" aria-label="Modo Bolsillo"><div>
     <p class="clock" id="pocket-time">00:00</p><strong id="pocket-distance">0 m</strong>
@@ -135,7 +137,17 @@
         </section>
 
         <div class="home-actions" aria-label="Acciones de carrera">
-          <button type="button" class="start-button" id="run-button" data-running="false"><span class="start-icon" id="run-icon" data-icon="play"></span><span id="run-label">Iniciar carrera</span></button>
+          <button type="button" class="start-button" id="run-button" data-running="false"><span class="start-icon" id="run-icon" data-icon="play"></span><span id="run-label">Correr libre</span></button>
+          <details id="time-goal-picker" class="run-options">
+            <summary>Tengo tiempo para una vuelta</summary>
+            <label for="time-goal">Tiempo disponible</label>
+            <select id="time-goal"><option value="0">Sin meta</option><option value="15">15 minutos</option><option value="25">25 minutos</option><option value="40">40 minutos</option></select>
+            <p class="page-note">Te mostramos un aviso a mitad de tiempo. No es navegación ni estima el regreso.</p>
+          </details>
+          <button class="secondary-button" id="run-pause" type="button" hidden>Pausar</button>
+          <label class="page-note" id="claim-option" hidden><input id="run-claim" type="checkbox"> Reclamar el circuito al guardar</label>
+          <p id="time-goal-status" class="page-note" hidden></p>
+          <p id="time-goal-cue" class="page-note" role="status" hidden>Vas en la mitad de tu tiempo. Si quieres volver al inicio, considera hacerlo ahora.</p>
           <p class="page-note" id="run-safety-note" role="status">Mantén RAZTRO abierta mientras corres. En iPhone, bloquear la pantalla puede pausar el GPS.</p>
         </div>
         <div class="inspector">

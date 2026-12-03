@@ -1,7 +1,7 @@
 const assets = ['index.html','styles.css','features.css','app.js','geo.js','location.js','map.js','pwa.js','profile.js','training.js','run-tools.js','cloud.js','manifest.json','icons/raztro.svg','icons/raztro-192.png','icons/raztro-512.png','icons/apple-touch-icon.png'];
 const base = new URL(self.registration.scope);
 const cachePrefix = 'raztro:' + base.pathname + ':';
-const cacheName = cachePrefix + '7';
+const cacheName = cachePrefix + '9';
 const urls = new Set(assets.map(path => new URL(path,base).href));
 const home = new URL('index.html',base).href;
 self.addEventListener('install',event => {

@@ -253,10 +253,10 @@ function shareScore(event) {
 }
 function removeScore() { void changeMark(false); }
 
-function saveHistory() {
+function saveHistory(next = history) {
   if (localMigration.blocked.has(STORE_KEY)) return false;
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(history));
+    localStorage.setItem(STORE_KEY, JSON.stringify(next));
     return true;
   } catch {
     return false;
@@ -378,15 +378,6 @@ function switchLocalOwner(nextOwner) {
   owner = nextOwner;
   STORE_KEY = sessionStoreKey(owner);
   SETTINGS_KEY = sessionSettingsKey(owner);
-  if (owner) {
-    const legacyDraft=DRAFT_KEY+':'+owner;
-    try {
-      if (!localStorage.getItem(DRAFT_KEY) && localStorage.getItem(legacyDraft)) {
-        localStorage.setItem(DRAFT_KEY,localStorage.getItem(legacyDraft));
-        localStorage.removeItem(legacyDraft);
-      }
-    } catch {}
-  }
   preferences = loadSettings();
   lastProfile = JSON.stringify(profileData(preferences));
   history = loadHistory();
@@ -608,11 +599,24 @@ function showMetrics() {
 
 function showClock() {
   const clock = formatClock(elapsedTime(state.run ?? state.last));
+  const active = state.run;
+  const goal = $('time-goal-status');
+  goal.hidden = !active?.goalMinutes;
+  if (!goal.hidden) {
+    const remaining = Math.max(0, active.goalMinutes * 60_000 - elapsedTime(active));
+    textIfChanged(goal, remaining ? 'Meta de tiempo · ' + formatClock(remaining) + ' restantes' : 'Meta de tiempo cumplida · tú decides cuándo finalizar');
+    if (remaining <= active.goalMinutes * 30_000 && !active.halfway && !active.finalized) {
+      active.halfway = true;
+      $('time-goal-cue').hidden = false;
+      saveDraft(active);
+    }
+  }
   $('run-time').dataset.long = String(clock.length > 5);
   textIfChanged($('run-time'),clock);
   textIfChanged($('pocket-time'),clock);
   if (state.run?.mode === 'gps') {
-    const pace = currentPace(state.run.points);
+    const start = Math.max(0, state.run.points.findLastIndex(p=>p.breakBefore));
+    const pace = state.run.signalLost || state.run.hiddenAt != null ? null : currentPace(state.run.points.slice(start));
     textIfChanged($('pace-current'),pace === null ? '—' : paceLabel(pace));
     textIfChanged($('pace-average'),averagePace(state.run));
   }
@@ -621,14 +625,23 @@ function showClock() {
 
 function renderRunAction() {
   const needsGps = state.mode === 'gps' && ['blocked','unavailable'].includes(live.status);
-  textIfChanged($('run-label'),state.run ? 'Terminar carrera' : needsGps ? 'Activar GPS' : 'Iniciar carrera');
+  const label = state.run?.finalized ? 'Reintentar guardado' : state.run ? 'Finalizar y guardar' : needsGps ? 'Activar GPS' : 'Correr libre';
+  textIfChanged($('run-label'),label);
   $('run-button').dataset.running = String(Boolean(state.run));
-  $('run-button').setAttribute('aria-label',state.run ? 'Terminar carrera' : needsGps ? 'Activar GPS antes de correr' : 'Iniciar carrera');
+  $('run-button').setAttribute('aria-label',label);
   icon($('run-icon'),state.run ? 'stop' : needsGps ? 'target' : 'play');
 }
 
 function showControls() {
-  if (state.run) setStatus($('mode-status'),'En carrera','good');
+  const run = state.run;
+  $('time-goal-picker').hidden = Boolean(run);
+  $('time-goal-cue').hidden = !run?.halfway;
+  $('run-pause').hidden = !run || Boolean(run.finalized || run.limit);
+  $('run-pause').textContent = run?.hiddenAt != null ? 'Reanudar' : 'Pausar';
+  $('claim-option').hidden = !run?.circuit || Boolean(run.hasGap) || Boolean(run.finalized);
+  if (run?.finalized) setStatus($('mode-status'),'Sin guardar','warn');
+  else if (run?.hiddenAt != null) setStatus($('mode-status'),'En pausa','warn');
+  else if (run) setStatus($('mode-status'),'En carrera','good');
   else if (state.last?.zone) setStatus($('mode-status'),'Zona conquistada','good');
   else setStatus($('mode-status'),state.last ? 'Finalizada' : 'Lista');
   $('basemap').hidden = false;
@@ -965,7 +978,7 @@ let wakeLock;
 let wakePending = false;
 
 async function syncWakeLock() {
-  const eligible = () => preferences.awake && state.run && document.visibilityState === 'visible';
+  const eligible = () => preferences.awake && state.run && state.run.hiddenAt == null && !state.run.finalized && document.visibilityState === 'visible';
   if (!eligible()) {
     const lock = wakeLock;
     wakeLock = undefined;
@@ -1027,71 +1040,86 @@ function go(view) {
 function endRun(message, tone) {
   const run = state.run;
   if (!run) return;
-  run.elapsed = elapsedTime(run);
-  if (run.timer !== null) window.clearInterval(run.timer);
+  if (!run.finalized) {
+    run.elapsed = Math.min(elapsedTime(run),RULES.maxDuration);
+    run.finishedAt = Date.now();
+    run.finalized = true;
+    run.claimTerritory = Boolean(run.circuit && !run.hasGap && $('run-claim').checked);
+    if (run.timer !== null) window.clearInterval(run.timer);
+    if ($('pocket').open) $('pocket').close();
+    live.stop();
+  }
+  if (run.elapsed >= 1000 || run.points.length) {
+    run.client_run_id ??= uuidV4();
+    if (run.claimTerritory && !run.zone) {
+      const polygon = polygonForTrack(run.points.slice(0,run.circuit));
+      if (polygon) {
+        const {area,newArea} = new Territory(history[run.mode]).claim(polygon);
+        if (newArea >= RULES.newArea) run.zone = {
+          id:uuidV4(), name:'Zona ' + (history.gps.length+1), date:run.finishedAt,
+          points:polygon.map(({lat,lon})=>({lat,lon})), area, newArea,
+        };
+      }
+    }
+    const draftSaved=saveDraft(run);
+    const record = {
+      id:run.id, mode:run.mode, name:'Carrera', date:run.finishedAt, length:run.length,
+      elapsed:run.elapsed, points:run.points, zoneId:run.zone?.id ?? null,
+      calories:run.calories ? Math.round(run.calories) : null,
+      client_run_id:run.client_run_id, user_id:owner, pending:Boolean(owner && run.mode==='gps'),
+      hasGap:Boolean(run.hasGap),
+    };
+    const next = {...history, runs:[record,...history.runs.filter(row=>row.id!==run.id)]};
+    if (run.zone && !history[run.mode].some(zone=>zone.id===run.zone.id)) next[run.mode]=[run.zone,...history[run.mode]];
+    if (!saveHistory(next)) {
+      showControls();
+      setFeedback(draftSaved
+        ? 'No se pudo guardar en el historial. Hay un borrador: libera espacio y pulsa Reintentar guardado.'
+        : 'No se pudo guardar ni actualizar el borrador. No cierres la app: libera espacio y pulsa Reintentar guardado.','warn');
+      void syncWakeLock();
+      return;
+    }
+    history=next;
+    if (run.zone) territory[run.mode]=new Territory(history[run.mode]);
+    run.savedMessage=record.pending ? 'Guardada en este dispositivo · Sincronización pendiente' : 'Guardada en este dispositivo';
+  }
+  clearDraft();
   state.run = null;
-  if ($('pocket').open) $('pocket').close();
   state.last = run;
   state.focusMetrics = false;
   void syncWakeLock();
-  if (run.elapsed >= 1000 || run.points.length) {
-    run.client_run_id ??= uuidV4();
-    const record = {
-      id:run.id, mode:state.mode,
-      name:'Carrera',
-      date:Date.now(), length:run.length, elapsed:Math.min(run.elapsed,RULES.maxDuration), points:run.points,
-      zoneId:run.zone?.id ?? null, calories:run.calories ? Math.round(run.calories) : null,
-      client_run_id:run.client_run_id,
-      user_id:isAuthenticated() ? owner : null,
-      pending:Boolean(isAuthenticated() && state.mode === 'gps'),
-    };
-    history.runs.unshift(record);
-    if (!saveHistory()) {
-      message += ' El navegador no pudo guardar el historial. La última copia disponible sigue en el borrador.';
-      tone = 'warn';
-    } else clearDraft();
-    scheduleSync();
-  } else clearDraft();
-  setFeedback(message,tone);
+  setFeedback(run.savedMessage || message,run.savedMessage ? 'good' : tone);
   showControls();
   showMetrics();
   showTerritory();
   renderHistory();
   renderStats();
   renderRank();
+  scheduleSync();
   if (deferredOwner !== undefined) {
     const nextOwner=deferredOwner;
     deferredOwner=undefined;
     window.setTimeout(()=>switchLocalOwner(nextOwner),0);
   }
-  if (run.elapsed >= 1000 || run.points.length) showSummary(run);
+  if (run.savedMessage) showSummary(run);
 }
 
-function completeCircuit(run) {
-  const polygon = polygonForTrack(run.points);
-  if (!polygon) {
-    endRun('El recorrido se cruza. Para conquistar, dibuja un circuito simple.','warn');
-    return;
-  }
-  const { area, newArea } = territory[state.mode].claim(polygon);
-  if (newArea < RULES.newArea) {
-    endRun(area >= RULES.newArea
-      ? 'Circuito cerrado · menos de 1.000 m² nuevos.'
-      : 'Circuito cerrado · área menor a 1.000 m².','warn');
-    return;
-  }
-  const zone = {
-    id: globalThis.crypto?.randomUUID?.() ?? String(Date.now()),
-    name: `Zona ${history.gps.length + 1}`,
-    date: Date.now(),
-    points: polygon.map(({lat,lon}) => ({lat,lon})),
-    area,
-    newArea,
-  };
-  history[state.mode].unshift(zone);
-  run.zone = zone;
-  if (state.mode === 'gps') $('share-feedback').textContent = 'Puedes compartir tu nueva marca.';
-  endRun(`+${formatArea(newArea)} de territorio nuevo.`,'good');
+function interruptRun(run) {
+  run.hasGap = true;
+  run.signalLost = true;
+  run.skipNextSegment = true;
+  run.raw = [];
+  saveDraft(run);
+}
+
+function freezeRunAtLimit(run) {
+  run.limit = true;
+  run.hiddenAt = performance.now();
+  saveDraft(run);
+  live.stop();
+  showControls();
+  setFeedback('Llegaste al límite de registro. Finaliza para guardar lo registrado.','warn');
+  void syncWakeLock();
 }
 
 function accept(point) {
@@ -1100,27 +1128,32 @@ function accept(point) {
   const initial = run.points[0];
   const back = initial ? distance(initial,point) : 0;
   const segment = previous && !run.skipNextSegment ? distance(previous,point) : 0;
+  if (previous && run.skipNextSegment) point.breakBefore=true;
   run.skipNextSegment = false;
+  run.signalLost = false;
   run.points.push(point);
   run.length += segment;
-  if (previous && run.weight) {
+  if (previous && segment > 0 && run.weight) {
     run.calories += segmentCalories(run.weight,segment,(point.timestamp-previous.timestamp)/1000);
   }
   saveDraft(run);
-  if (run.length > RULES.maxLength || run.points.length >= RULES.maxPoints) {
-    endRun('Límite de distancia o puntos por circuito.','warn');
+  if (run.length >= RULES.maxLength || run.points.length >= RULES.maxPoints) {
+    freezeRunAtLimit(run);
     return;
   }
   if (back >= RULES.leave) run.left = true;
   const near = back <= RULES.closure && point.accuracy <= START_ACCURACY;
   const closed = !run.near && near && run.left && run.length >= RULES.length && run.points.length >= 4;
   run.near = near;
-  if (closed) {
-    completeCircuit(run);
-    return;
+  if (closed && !run.hasGap && !run.circuit && polygonForTrack(run.points)) {
+    run.circuit=run.points.length;
+    saveDraft(run);
+    showControls();
+    setFeedback('Circuito detectado. Puedes seguir corriendo y sumar la zona al finalizar.','good');
+  } else if (point.breakBefore) {
+    showControls();
+    setFeedback('GPS recuperado. El tramo sin señal no se incluyó en tu distancia.','warn');
   }
-  setFeedback(run.left && run.length >= RULES.length
-    ? 'Vuelve al inicio para cerrar el circuito.' : '');
   showMetrics();
 }
 
@@ -1129,21 +1162,27 @@ function onLocation(fix) {
   renderLocation();
   renderRunAction();
   drawMap();
-  if (!state.run || state.run.hiddenAt != null) return;
+  if (!state.run || state.run.hiddenAt != null || state.run.finalized) return;
   if (!fix) {
     if (live.status === 'blocked') setFeedback('Cronómetro activo. Falta el permiso para trazar la ruta.','warn');
-    if (live.status === 'unavailable') setFeedback('Cronómetro activo. Esperando señal de ubicación.','warn');
+    if (live.status === 'unavailable' || live.status === 'blocked') {
+      if (state.run.points.length && !state.run.signalLost) interruptRun(state.run);
+      setFeedback('Cronómetro activo. No se mide distancia hasta recuperar el GPS.','warn');
+    }
     if (live.status === 'unsupported') setFeedback('Cronómetro activo. Ubicación no disponible en este navegador.','warn');
     return;
   }
   const run = state.run;
   if (!run.raw.length && fix.timestamp < run.fixAfter) return;
-  const result = trackFixStatus(run.raw.at(-1) ?? run.points.at(-1),fix);
+  const result = trackFixStatus(run.skipNextSegment ? null : run.raw.at(-1) ?? run.points.at(-1),fix);
   if (result === 'accept') {
     accept(smoothFix(run.raw,fix));
   }
   else if (result === 'coarse') setFeedback('Cronómetro activo. Esperando una posición más precisa.','warn');
-  else if (result === 'gap') endRun('Se perdió la señal en parte del recorrido. Tiempo guardado.','warn');
+  else if (result === 'gap') {
+    interruptRun(run);
+    accept(smoothFix(run.raw,fix));
+  }
   else if (result === 'jump') setFeedback('Esperando una lectura estable.','warn');
 }
 
@@ -1163,11 +1202,15 @@ function startRun() {
   setFeedback('');
   go('inicio');
   const run = state.run = {
-    id:crypto.randomUUID(), mode:state.mode, raw:[], fixAfter:Date.now(), near:false,
+    id:crypto.randomUUID(), client_run_id:uuidV4(), mode:state.mode, raw:[], fixAfter:Date.now(), near:false,
+    goalMinutes:[15,25,40].includes(Number($('time-goal').value)) ? Number($('time-goal').value) : 0,
     points: [], length: 0, left: false, timer: null,
     started: performance.now(), hiddenAt: null, calories: 0,
     weight: preferences.weight,
   };
+  $('run-claim').checked=false;
+  $('resume-run-yes').hidden=false;
+  $('resume-run-finish').textContent='Finalizar y guardar';
   showControls();
   showMetrics();
   void syncWakeLock();
@@ -1345,13 +1388,17 @@ $('setting-circle').addEventListener('change',event => {
 window.addEventListener('hashchange',() => navigate(window.location.hash.slice(1)));
 window.addEventListener('pagehide',() => {
   if (state.run) {
-    state.run.hiddenAt ??= performance.now();
+    if (state.run.hiddenAt == null && !state.run.finalized) {
+      state.run.hiddenAt = performance.now();
+      state.run.background = true;
+      if (state.run.points.length) interruptRun(state.run);
+    }
     saveDraft(state.run);
   }
   live.stop();
 });
 window.addEventListener('pageshow',() => {
-  if (state.run?.hiddenAt != null && !$('resume-run-modal').open) {
+  if (state.run?.background && !state.run.finalized && !$('resume-run-modal').open) {
     $('resume-run-message').textContent='La app estuvo en segundo plano o se bloqueó la pantalla. El GPS puede haberse pausado. ¿Quieres continuar o guardar lo registrado?';
     $('resume-run-modal').showModal();
   } else if (!state.run) void resumeAuthorizedLocation();
@@ -1360,10 +1407,14 @@ document.addEventListener('visibilitychange',() => {
   const run = state.run;
   if (run && state.mode === 'gps') {
     if (document.visibilityState !== 'visible') {
-      run.hiddenAt ??= performance.now();
+      if (run.hiddenAt == null && !run.finalized) {
+        run.hiddenAt=performance.now();
+        run.background=true;
+        if (run.points.length) interruptRun(run);
+      }
       saveDraft(run);
       live.stop();
-    } else if (run.hiddenAt != null) {
+    } else if (run.background && !run.finalized) {
       $('resume-run-message').textContent='La app estuvo en segundo plano o se bloqueó la pantalla. El GPS puede haberse pausado. ¿Quieres continuar o guardar lo registrado?';
       if (!$('resume-run-modal').open) $('resume-run-modal').showModal();
     }
@@ -1374,7 +1425,7 @@ let wasStale = false;
 let lastRefresh = 0;
 window.setInterval(() => {
   if (state.run && state.run.hiddenAt == null) {
-    if (elapsedTime(state.run) >= RULES.maxDuration) endRun('Límite de cuatro horas por carrera.','warn');
+    if (elapsedTime(state.run) >= RULES.maxDuration) freezeRunAtLimit(state.run);
     else showClock();
   }
   if (state.mode !== 'gps' || !live.fix) return;
@@ -1382,6 +1433,11 @@ window.setInterval(() => {
   renderFixAge(age);
   const stale = age > STALE_AFTER;
   if (stale !== wasStale) {
+    const run=state.run;
+    if (stale && run && run.hiddenAt == null && !run.finalized && run.points.length && !run.signalLost) {
+      interruptRun(run);
+      setFeedback('GPS interrumpido. El tiempo sigue; la distancia no aumenta.','warn');
+    }
     wasStale = stale;
     renderLocation();
     drawMap();
@@ -1450,17 +1506,21 @@ function askGps(action) {
   if (!dialog.open) dialog.showModal();
 }
 
-function draftKey() { return DRAFT_KEY; }
+function draftKey() { return DRAFT_KEY + ':' + (owner ?? 'guest'); }
 
 function saveDraft(run) {
-  if (run.mode!=='gps') return;
-  const {id,client_run_id,points,length,left,near,calories,weight}=run;
+  if (run.mode!=='gps') return false;
+  const {id,client_run_id,points,length,left,near,calories,weight,circuit,goalMinutes,halfway,hasGap,
+    finalized,finishedAt,claimTerritory,limit}=run;
   try {
     localStorage.setItem(draftKey(),JSON.stringify({
-      id,client_run_id,points,length,left,near,calories,weight,elapsed:elapsedTime(run),
+      id,client_run_id,points,length,left,near,calories,weight,circuit,goalMinutes,halfway,hasGap,
+      finalized,finishedAt,claimTerritory,limit,elapsed:Math.min(elapsedTime(run),RULES.maxDuration),
     }));
+    return true;
   } catch {
     setFeedback('No queda espacio para guardar nuevos puntos en este navegador.','warn');
+    return false;
   }
 }
 
@@ -1481,16 +1541,33 @@ function restoreDraft() {
   state.mode='gps';
   const savedElapsed=draft.elapsed;
   state.run={...draft,mode:'gps',raw:[],fixAfter:Date.now(),timer:null,
-    elapsed:undefined,hiddenAt:performance.now(),started:performance.now()-savedElapsed,calories:Math.max(0,Number(draft.calories)||0)};
+    circuit:Number.isInteger(draft.circuit)&&draft.circuit<=draft.points.length ? draft.circuit : null,
+    goalMinutes:[15,25,40].includes(draft.goalMinutes) ? draft.goalMinutes : 0,
+    elapsed:draft.finalized ? savedElapsed : undefined,finishedAt:Number.isFinite(draft.finishedAt) ? draft.finishedAt : Date.now(),hiddenAt:performance.now(),
+    started:performance.now()-savedElapsed,calories:Math.max(0,Number(draft.calories)||0)};
+  $('run-claim').checked=false;
+  $('resume-run-yes').hidden=Boolean(draft.finalized || draft.limit);
+  $('resume-run-finish').textContent=draft.finalized ? 'Reintentar guardado' : 'Finalizar y guardar';
   window.history.replaceState(null,'','#inicio');
-  setFeedback('Carrera recuperada. Elige si quieres reanudarla o finalizarla.','good');
-  $('resume-run-message').textContent=`Carrera guardada · ${formatClock(savedElapsed)} · ${formatDistance(draft.length)}. ¿Quieres reanudarla o finalizarla?`;
+  const progress = formatClock(savedElapsed) + ' · ' + formatDistance(draft.length);
+  if (draft.finalized) {
+    setFeedback('Guardado pendiente. Reintenta para añadir la carrera al historial.','warn');
+    $('resume-run-message').textContent='Borrador recuperado · ' + progress + '. La carrera aún no está en tu historial.';
+  } else if (draft.limit) {
+    setFeedback('Se alcanzó el límite de registro. Puedes guardar lo recuperado.','warn');
+    $('resume-run-message').textContent='Borrador recuperado · ' + progress + '. Finaliza para guardarlo en tu historial.';
+  } else {
+    setFeedback('Borrador recuperado. Puedes reanudar o finalizar.','good');
+    $('resume-run-message').textContent='Borrador recuperado · ' + progress + '. ¿Quieres reanudar o finalizar y guardar?';
+  }
   if (!$('resume-run-modal').open) $('resume-run-modal').showModal();
 }
 
 function showSummary(run) {
   if (document.visibilityState!=='visible') return;
   const dialog=$('finish-summary');
+  $('finish-save-state').textContent=run.savedMessage;
+  $('finish-gap').hidden=!run.hasGap;
   const metrics=[
     ['Distancia',formatDistance(run.length)],['Ritmo promedio',averagePace(run)],
     ['Tiempo',formatClock(run.elapsed)],['Zona conquistada',formatArea(run.zone?.area ?? 0)],
@@ -1501,10 +1578,10 @@ function showSummary(run) {
     line.append(node('dt','',label),node('dd','',value));
     return line;
   }));
-  const share=$('sticker-share'), shareJpg=$('sticker-share-jpg'), png=$('sticker-png'), jpg=$('sticker-jpg'), status=$('sticker-status');
+  const share=$('sticker-share'), status=$('sticker-status');
   let images;
   status.textContent='Preparando la imagen de tu carrera…';
-  share.disabled=shareJpg.disabled=png.disabled=jpg.disabled=true;
+  share.disabled=true;
   const shareFile=async(file,name)=>{
     if (!file) return;
     if (!navigator.share || !navigator.canShare?.({files:[file]})) {
@@ -1516,17 +1593,13 @@ function showSummary(run) {
     catch (error) { if (error.name!=='AbortError') status.textContent='No se pudo abrir la hoja para compartir. Prueba la descarga del archivo.'; }
   };
   share.onclick=()=>shareFile(images?.png,'raztro-carrera.png');
-  shareJpg.onclick=()=>shareFile(images?.jpg,'raztro-carrera.jpg');
-  png.onclick=()=>images?.png && downloadBlob(images.png,'raztro-carrera.png');
-  jpg.onclick=()=>images?.jpg && downloadBlob(images.jpg,'raztro-carrera.jpg');
-  Promise.all(['image/png','image/jpeg'].map(type=>stickerImage(run.zone?.points ?? run.points,Boolean(run.zone),metrics.map(([label,value])=>[label,value.replace(' min/km',' /km')]),type)))
-    .then(([pngBlob,jpgBlob])=>{
+  stickerImage(run.zone?.points ?? run.points,Boolean(run.zone),metrics.map(([label,value])=>[label,value.replace(' min/km',' /km')]),'image/png')
+    .then(pngBlob=>{
       if (state.last!==run) return;
-      images={png:new File([pngBlob],'raztro-carrera.png',{type:'image/png'}),jpg:new File([jpgBlob],'raztro-carrera.jpg',{type:'image/jpeg'})};
-      share.disabled=shareJpg.disabled=png.disabled=jpg.disabled=false;
-      if (!navigator.canShare?.({files:[images.png]})) { share.textContent='Compartir PNG'; shareJpg.textContent='Compartir JPG'; }
-      status.textContent='En iPhone, elige “Guardar imagen” en la hoja para compartir para añadirla a Fotos.';
-    }).catch(()=>{ status.textContent='No se pudo crear la imagen en este navegador. Vuelve a abrir el resumen para intentarlo otra vez.'; });
+      images={png:new File([pngBlob],'raztro-carrera.png',{type:'image/png'})};
+      share.disabled=false;
+      status.textContent='Comparte la tarjeta o guárdala como imagen.';
+    }).catch(()=>{ status.textContent='No se pudo preparar la tarjeta. Tu carrera sigue guardada.'; });
   if (!dialog.open) dialog.showModal();
 }
 
@@ -1579,7 +1652,7 @@ async function synchronize() {
         run:{...run,pending:false}, zone:history.gps.find(zone=>zone.id===run.zoneId) ?? null,
       }));
       const profileStamp=preferences.profileAt;
-      const result=await syncRuns(pending,profileStamp ? {updated:profileStamp,payload:profileData(preferences)} : null);
+      const result=await syncRuns(pending,profileStamp ? {updated:profileStamp,payload:profileData(preferences)} : null,syncingOwner);
       if (owner!==syncingOwner || authUser?.id!==syncingOwner) return false;
       for (const id of new Set(pending.map(({run})=>run.id))) {
         const local=history.runs.find(run=>run.id===id);
@@ -1780,18 +1853,33 @@ $('finish-view-zone').onclick=()=>{
   $('finish-summary').close();
   openZone(zone);
 };
-$('resume-run-yes').onclick=()=>{
+function resumeRun() {
   const run=state.run;
-  if (!run) { $('resume-run-modal').close(); return; }
+  if (!run || run.finalized || run.limit || run.hiddenAt == null) return;
   run.started+=performance.now()-run.hiddenAt;
   run.hiddenAt=null;
+  run.background=false;
   run.fixAfter=Date.now();
   run.raw=[];
   run.skipNextSegment=true;
   $('resume-run-modal').close();
-  setFeedback('Carrera reanudada. El tramo durante la pausa no se mide. Mantén la app visible para evitar nuevas pausas.','good');
+  setFeedback('Carrera reanudada. El tramo durante la pausa no se mide.','good');
+  if (run.points.length && !run.hasGap) interruptRun(run);
   live.start();
   saveDraft(run);
+  showControls();
+  showMetrics();
+  void syncWakeLock();
+}
+$('resume-run-yes').onclick=resumeRun;
+$('run-pause').onclick=()=>{
+  const run=state.run;
+  if (!run || run.finalized || run.limit) return;
+  if (run.hiddenAt != null) return resumeRun();
+  run.hiddenAt=performance.now();
+  if (run.points.length) interruptRun(run);
+  saveDraft(run);
+  live.stop();
   showControls();
   showMetrics();
   void syncWakeLock();

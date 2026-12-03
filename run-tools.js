@@ -106,7 +106,7 @@ export async function stickerImage(points, conquered, metrics, mime = 'image/png
     const scale=Math.min(780/Math.max(width,1e-9),610/Math.max(height,1e-9));
     const mapped=xy.map(([x,y])=>[540+(x-minX-width/2)*scale,810+(y-minY-height/2)*scale]);
     ctx.beginPath();
-    mapped.forEach(([x,y],i) => ctx[i===0?'moveTo':'lineTo'](x,y));
+    mapped.forEach(([x,y],i) => ctx[i===0 || points[i].breakBefore ? 'moveTo' : 'lineTo'](x,y));
     if (conquered) { ctx.closePath(); ctx.fillStyle='#CCFF0026'; ctx.fill(); }
     ctx.lineWidth=12;
     ctx.lineCap=ctx.lineJoin='round';

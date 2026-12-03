@@ -361,13 +361,26 @@ export class GameMap {
     if (active.length && !data.selected) {
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      line(ctx,active);
+      ctx.beginPath();
+      active.forEach(([x,y],i)=>{
+        if (!i || data.active[i].breakBefore) ctx.moveTo(x,y);
+        else ctx.lineTo(x,y);
+      });
       ctx.strokeStyle = '#151d11';
       ctx.lineWidth = 6;
       ctx.stroke();
       ctx.strokeStyle = LIME;
       ctx.lineWidth = 2.5;
       ctx.stroke();
+      ctx.fillStyle='#ffc983';
+      data.active.forEach((point,i)=>{
+        if (!i || !point.breakBefore) return;
+        for (const [x,y] of [active[i-1],active[i]]) {
+          ctx.beginPath();
+          ctx.arc(x,y,3,0,Math.PI*2);
+          ctx.fill();
+        }
+      });
       marker(ctx,active[0]);
       if (data.runStatus === 'running') marker(ctx,active.at(-1),true);
     }
