@@ -120,6 +120,19 @@ h3 { font-size: .97rem; }
 .dock-gps { margin: 0 auto 4px; max-width: 520px; text-align: center; font-size: .77rem; color: var(--warm); }
 .home-actions { display: grid; gap: 7px; grid-column: 1; margin-top: -4px; }
 .inspector { grid-column: 2; grid-row: 1 / span 2; }
+.time-picker { border: 1px solid var(--lime); border-radius: 13px; background: #222a1b; overflow: hidden; }
+.time-picker-button { display: grid; grid-template-columns: 34px minmax(0,1fr) 18px; align-items: center; gap: 10px; min-height: 60px; padding: 8px 13px; color: var(--lime); cursor: pointer; list-style: none; }
+.time-picker-button::-webkit-details-marker { display: none; }
+.time-picker-button strong, .time-picker-button small { display: block; }
+.time-picker-button small { color: var(--subtle); margin-top: 2px; }
+.time-picker-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--lime); color: var(--on-lime); }
+.time-picker[open] .time-picker-chevron { transform: rotate(90deg); }
+.time-picker-body { padding: 0 13px 10px; }
+.time-pills { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; }
+.time-pills button { min-height: 44px; padding: 2px; background: var(--raised); color: var(--bright); border: 1px solid var(--line); border-radius: 8px; font-size: .82rem; cursor: pointer; }
+.time-pills button[aria-pressed=true] { background: var(--lime); color: var(--on-lime); font-weight: 750; }
+.time-picker-button:focus-visible { outline-offset: -3px; }
+#routes-panel { grid-column: 1; }
 .home-actions .start-button { width: 100%; min-height: 58px; border-radius: 13px; font-size: 1rem; }
 .home-actions .start-icon svg { width: 19px; height: 19px; }
 .text-action { justify-self: center; min-height: 40px; padding: 5px 12px; border: 0; background: transparent; color: var(--bright); font-size: .87rem; text-decoration: underline; text-underline-offset: 3px; }
@@ -236,6 +249,7 @@ progress::-moz-progress-bar { border-radius: 8px; background: var(--lime); }
 }
 @media (max-width: 570px) {
   .home { grid-template-columns: minmax(0,1fr); }
+  .home:not([data-running="true"]) .home-actions { order: -1; }
   .inspector { grid-column: 1; grid-row: auto; }
   .map-window { height: clamp(310px,46dvh,440px); }
   .territory-panel { margin-top: 0; }
@@ -257,3 +271,5 @@ progress::-moz-progress-bar { border-radius: 8px; background: var(--lime); }
 .home[data-running=true] .territory-panel { display: none; }
 .home:has(.map-card[hidden]) { grid-template-columns: minmax(0,610px); justify-content: center; }
 .focus-metrics { margin-top: 10px; }
+
+.community-preview { width: 100%; max-height: 120px; background: var(--raised); border-radius: 8px; color: var(--lime); }
