@@ -1,19 +1,113 @@
 import { distance } from './geo.js';
+import { STALE_AFTER } from './location.js';
 
-// © OpenStreetMap contributors. Source: pedestrian ways inside park way 107636231.
-// Mapped route only: access, surfaces and conditions have not been checked on foot.
-const coords = [[-38.747949,-72.600442],[-38.747951,-72.600247],[-38.748002,-72.600245],[-38.748061,-72.600223],[-38.74827,-72.599887],[-38.748327,-72.599801],[-38.748384,-72.599721],[-38.748446,-72.599622],[-38.748606,-72.599918],[-38.748696,-72.599852],[-38.749927,-72.599199],[-38.750134,-72.599118],[-38.750202,-72.59911],[-38.750494,-72.598937],[-38.750806,-72.598661],[-38.750902,-72.598576],[-38.751077,-72.598962],[-38.75112,-72.599073],[-38.751157,-72.599186],[-38.751188,-72.599303],[-38.751208,-72.599396],[-38.751224,-72.599491],[-38.751312,-72.600258],[-38.751389,-72.600781],[-38.7514,-72.60087],[-38.751404,-72.600959],[-38.751401,-72.601048],[-38.75139,-72.601137],[-38.751372,-72.601224],[-38.751346,-72.601312],[-38.751312,-72.601395],[-38.751272,-72.601474],[-38.751224,-72.601546],[-38.751171,-72.601612],[-38.751113,-72.601669],[-38.750907,-72.601819],[-38.750705,-72.601977],[-38.750493,-72.602156],[-38.750287,-72.602345]];
-const outward = coords.map(([lat,lon])=>({lat,lon}));
-const oneTrip = [...outward,...outward.slice(0,-1).reverse()];
-const baseLength = oneTrip.slice(1).reduce((sum,point,i)=>sum+distance(oneTrip[i],point),0);
-export const routes = [1,2,3].map(trips=>({
-  id:'isla-cautin-'+trips, title:['Isla Cautín · vuelta corta','Isla Cautín · dos vueltas','Isla Cautín · tres vueltas'][trips-1],
-  start:'Sendero interior, sector poniente del parque', trips,
-  points:oneTrip, length:Math.round(baseLength*trips),
-  minutes:Math.ceil(baseLength*trips/1000*7),
-}));
-export const routeById = id=>routes.find(route=>route.id===id);
-export function suggestions(minutes){
+const SAMPLE_COUNT = 25;
+const MAX_OPTIONS = 3;
+const km = new Intl.NumberFormat('es-CL', { maximumFractionDigits: 2 });
+const compareIds = (a,b) => a === b ? 0 : a < b ? -1 : 1;
+const sortOptions = (a,b) => b.repeats-a.repeats || b.recentAt-a.recentAt || compareIds(a.id,b.id);
+
+function validPoint(p) {
+  return p && Number.isFinite(p.lat) && Math.abs(p.lat)<=90
+    && Number.isFinite(p.lon) && Math.abs(p.lon)<=180 && !p.breakBefore;
+}
+
+function profile(run) {
+  if (!run || run.mode!=='gps' || run.hasGap || typeof run.id!=='string' || !run.id.trim()
+    || !Number.isFinite(run.date) || !Number.isFinite(run.elapsed) || run.elapsed<=0
+    || !Number.isFinite(run.length) || run.length<=0 || !Array.isArray(run.points)
+    || run.points.length<2 || !run.points.every(validPoint)) return null;
+
+  const points = run.points.map(({lat,lon})=>({lat,lon}));
+  const lengths = [0];
+  for (let i=1;i<points.length;i++) {
+    const before=run.points[i-1].timestamp, after=run.points[i].timestamp;
+    if (Number.isFinite(before) && Number.isFinite(after) && (after<=before || after-before>STALE_AFTER)) return null;
+    lengths.push(lengths[i-1]+distance(points[i-1],points[i]));
+  }
+  const geometryLength = lengths.at(-1);
+  if (geometryLength<=0) return null;
+
+  // Sample by distance, not recorded speed or GPS point frequency. Treat the
+  // oldest track as the group's anchor, so A~B and B~C cannot chain A into C.
+  let end = 1;
+  const samples = Array.from({length:SAMPLE_COUNT},(_,i)=>{
+    if (i===0) return points[0];
+    if (i===SAMPLE_COUNT-1) return points.at(-1);
+    const target = i*geometryLength/(SAMPLE_COUNT-1);
+    while (end<points.length-1 && lengths[end]<target) end++;
+    const a=points[end-1], b=points[end];
+    const t=(target-lengths[end-1])/(lengths[end]-lengths[end-1]);
+    const lonDelta=((b.lon-a.lon+540)%360)-180;
+    return {lat:a.lat+(b.lat-a.lat)*t,lon:((a.lon+lonDelta*t+540)%360)-180};
+  });
+  return {run,points,samples,geometryLength};
+}
+
+function sameRoute(anchor, candidate) {
+  const {samples:a,geometryLength:lenA}=anchor;
+  const {samples:b,geometryLength:lenB}=candidate;
+  if (Math.abs(lenA-lenB)>Math.max(12,Math.max(lenA,lenB)*.08)) return false;
+  for (const reversed of [false,true]) {
+    const get=i=>b[reversed ? b.length-1-i : i];
+    if (distance(a[0],get(0))>18 || distance(a.at(-1),get(a.length-1))>18) continue;
+    let sum=0, off=0;
+    for (let i=0;i<a.length;i++) {
+      const d=distance(a[i],get(i));
+      if (d>22) { off=a.length; break; }
+      if (d>12) off++;
+      sum+=d;
+    }
+    if (off<=2 && sum/a.length<=7) return true;
+  }
+  return false;
+}
+
+function median(values) {
+  const sorted=[...values].sort((a,b)=>a-b);
+  const i=Math.floor(sorted.length/2);
+  return sorted.length%2 ? sorted[i] : (sorted[i-1]+sorted[i])/2;
+}
+
+// Callers pass only the runner's own completed activity history. Geometry
+// contains coordinates, never times, and is not sent to a routing provider.
+export function recordedRoutes(runs) {
+  const eligible = Array.isArray(runs) ? runs.map(profile).filter(Boolean) : [];
+  eligible.sort((a,b)=>a.run.date-b.run.date || compareIds(a.run.id,b.run.id));
+  const groups=[], ids=new Set(), clientIds=new Set();
+  for (const candidate of eligible) {
+    const {run}=candidate;
+    if (ids.has(run.id) || (run.client_run_id && clientIds.has(run.client_run_id))) continue;
+    ids.add(run.id);
+    if (run.client_run_id) clientIds.add(run.client_run_id);
+    const group=groups.find(({anchor})=>sameRoute(anchor,candidate));
+    if (group) {
+      group.durations.push(run.elapsed);
+      group.recentAt=run.date;
+    } else {
+      groups.push({anchor:candidate,durations:[run.elapsed],recentAt:run.date});
+    }
+  }
+  return groups.map(({anchor,durations,recentAt})=>{
+    const {run,points}=anchor;
+    const name=typeof run.name==='string' ? run.name.trim() : '';
+    return {
+      id:'personal:'+run.id,
+      title:name && name.toLowerCase()!=='carrera' ? name : 'Recorrido de '+km.format(run.length/1000)+' km',
+      start:'Inicio de tu recorrido',
+      points,
+      length:run.length,
+      minutes:Math.max(1,Math.ceil(median(durations)/60000)),
+      repeats:durations.length,
+      recentAt,
+      source:'personal',
+    };
+  }).sort(sortOptions);
+}
+
+export function suggestions(minutes, catalog) {
+  if (!Array.isArray(catalog)) return [];
   const budget=Number(minutes);
-  return budget>0 ? routes.filter(route=>route.minutes<=budget).sort((a,b)=>b.minutes-a.minutes) : routes;
+  return catalog.filter(route=>!Number.isFinite(budget) || budget<=0 || route.minutes<=budget)
+    .sort(sortOptions).slice(0,MAX_OPTIONS);
 }

@@ -1,6 +1,6 @@
-import { routes, routeById, suggestions } from './routes.js';
+import { recordedRoutes, suggestions } from './routes.js';
 import { buildGpx } from './gpx.js';
-import { sessionAccount, watchAuth, changeAccount, signInWithProvider, requestPasswordReset, updatePassword, rankRows, ownMark, shareMark, syncRuns, eraseCloud, deleteOwnAccount, communityZones as fetchCommunityZones, myPublishedZoneIds, watchSharedZones, publishZone } from './cloud.js';
+import { sessionAccount, watchAuth, changeAccount, signInWithProvider, requestPasswordReset, updatePassword, rankRows, ownMark, shareMark, syncRuns, eraseCloud, deleteOwnAccount, communityZones as fetchCommunityZones, myPublishedZoneIds, watchSharedZones, publishZone, communityRouteApi } from './cloud.js';
 import { smoothFix, currentPace, segmentCalories, stickerImage, readRoutine, routineCalendar, enableRoutineNotifications, downloadBlob, uuidV4 } from './run-tools.js';
 import { readWeight } from './training.js';
 import { SOCIAL, profileLink, readAvatar, prepareAvatar, authFeedback, passwordValidation } from './profile.js';
@@ -512,6 +512,57 @@ function currentFixAge() {
 }
 
 const routeUI = { id:null, visible:true };
+let catalogHistory, catalogSize=-1, personalCatalog=[];
+const publicRouteState={available:false,items:[],bounds:'',request:0,loadedAt:0};
+let publicRouteTimer;
+async function refreshPublicRoutes(force=false) {
+  if(!navigator.onLine || !map.width || !map.height || state.run)return;
+  const bounds=map.getBounds();
+  const key=[bounds.south,bounds.west,bounds.north,bounds.east].map(x=>x.toFixed(3)).join(',');
+  if(!force && key===publicRouteState.bounds && Date.now()-publicRouteState.loadedAt<60_000)return;
+  const request=++publicRouteState.request;
+  publicRouteState.bounds=key;
+  publicRouteState.loadedAt=Date.now();
+  try {
+    const items=await communityRouteApi().list(bounds);
+    if(request!==publicRouteState.request)return;
+    publicRouteState.available=true;
+    publicRouteState.items=items;
+    if (routeUI.id?.startsWith('community:') && !routeById(routeUI.id) && !state.run) routeUI.id=null;
+  } catch {
+    if(request!==publicRouteState.request)return;
+    publicRouteState.available=false;
+    publicRouteState.items=[];
+  }
+  renderRouteOptions();
+  drawMap();
+}
+function publicRouteChoices() {
+  const minutes=Number($('time-goal').value);
+  return publicRouteState.items.filter(route=>!minutes || route.minutes<=minutes).slice(0,6);
+}
+function routeCatalog() {
+  if (catalogHistory!==history.runs || catalogSize!==history.runs.length) {
+    catalogHistory=history.runs;
+    catalogSize=history.runs.length;
+    personalCatalog=recordedRoutes(catalogHistory);
+  }
+  return personalCatalog;
+}
+const routeById=id=>routeCatalog().find(route=>route.id===id) ?? publicRouteState.items.find(route=>route.id===id);
+const matchingRoutes=()=>suggestions($('time-goal').value,routeCatalog());
+const timePills=[...document.querySelectorAll('[data-time]')];
+function setRunTime(value) {
+  $('time-goal').value=value;
+  $('time-goal-label').textContent=Number(value)>0 ? value+' minutos seleccionados' : '15, 25 o 40 minutos';
+  for(const button of timePills) button.setAttribute('aria-pressed',String(button.dataset.time===value));
+}
+for(const button of timePills) button.addEventListener('click',()=>{
+  if(state.run)return;
+  setRunTime(button.dataset.time);
+  if(![...matchingRoutes(),...publicRouteChoices()].some(route=>route.id===routeUI.id))routeUI.id=null;
+  renderRouteOptions();drawMap();
+});
 function setLayersFromStorage() {
   try {
     routeUI.visible = localStorage.getItem('raztro-layer-routes') !== 'off';
@@ -530,23 +581,28 @@ function renderRouteOptions() {
   $('routes-body').hidden=!routeUI.visible;
   $('routes-toggle').setAttribute('aria-pressed',String(routeUI.visible));
   $('routes-toggle').textContent=routeUI.visible ? 'Rutas: visibles' : 'Rutas: ocultas';
-  const choices=suggestions($('time-goal').value);
+  const choices=matchingRoutes();
   const selected=routeById(routeUI.id);
   const favs=routeFavorites();
   const list=$('routes-list');
-  list.replaceChildren(...choices.map(route=>{
-    const button=node('button','quiet-button',route.title+' · '+formatDistance(route.length)+' · ~'+route.minutes+' min');
+  const routeButton=route=>{
+    const button=node('button','quiet-button',route.title+' · '+formatDistance(route.length)+' · ~'+route.minutes+' min'+(route.repeats>1?' · '+route.repeats+' salidas':''));
     button.type='button';
     button.setAttribute('aria-pressed',String(route.id===routeUI.id));
     button.addEventListener('click',()=>selectRoute(route));
     return button;
-  }));
-  if(!choices.length)list.append(node('p','page-note','No hay una ruta de este catálogo para ese tiempo. Puedes correr libre.'));
+  };
+  list.replaceChildren(...choices.map(routeButton));
+  $('community-routes-panel').hidden=!publicRouteState.available;
+  $('community-routes-list').replaceChildren(...publicRouteChoices().map(routeButton));
+  $('community-routes-status').textContent=publicRouteChoices().length?'Aportes voluntarios. Revisa el acceso antes de salir.':'Por ahora no hay rutas compartidas que coincidan con esta zona y tu tiempo.';
+  if(!choices.length)list.append(node('p','page-note',routeCatalog().length ? 'Ninguna ruta guardada coincide con ese tiempo. Prueba otra meta o corre libre.' : 'Guarda una carrera GPS continua para poder repetir su recorrido aquí.'));
   $('route-detail').hidden=!selected;
   $('route-actions').hidden=!selected;
   if(selected){
     const d=live.fix && live.fix.accuracy<=START_ACCURACY && currentFixAge()<=STALE_AFTER ? ' · Inicio a '+formatDistance(distance(live.fix,selected.points[0]))+' en línea recta' : '';
-    $('route-detail').textContent=selected.start+' · '+formatDistance(selected.length)+' · aprox. '+selected.minutes+' min a 7 min/km'+d+'. Comprueba el acceso y las condiciones.';
+    $('route-detail').textContent=selected.start+' · '+formatDistance(selected.length)+' · aprox. '+selected.minutes+(selected.community?' min a 7 min/km':' min según tu registro')+d+'. Comprueba el acceso y las condiciones.';
+    $('route-save').hidden=Boolean(selected.community);
     $('route-save').setAttribute('aria-pressed',String(favs.includes(selected.id)));
     $('route-save').textContent=favs.includes(selected.id)?'Quitar de favoritas':'Guardar favorita';
   }
@@ -557,7 +613,7 @@ function renderRouteOptions() {
     button.disabled=active;
     button.addEventListener('click',()=>{
       if(state.run)return;
-      if(!suggestions($('time-goal').value).some(x=>x.id===route.id))$('time-goal').value='0';
+      if(!matchingRoutes().some(x=>x.id===route.id))setRunTime('0');
       go('inicio'); selectRoute(route);
     });
     return button;
@@ -588,8 +644,8 @@ function drawMap() {
   map.update({
     zones: state.showCommunityZones ? history[state.mode] : state.selected ? history[state.mode].filter(zone=>zone.id===state.selected.id) : [],
     suggested: routeUI.visible && !state.selected ? (state.run
-      ? routes.filter(route=>route.id===state.run.routeId)
-      : (routeUI.id ? routes.filter(route=>route.id===routeUI.id) : suggestions($('time-goal').value))
+      ? [state.run.suggestedRoute ?? routeById(state.run.routeId)].filter(Boolean)
+      : (routeUI.id && routeById(routeUI.id) ? [routeById(routeUI.id)] : [...matchingRoutes(),...publicRouteChoices()])
       ).map(route=>({...route,selected:route.id===(state.run?.routeId ?? routeUI.id)})) : [],
     active: state.run?.points ?? state.last?.points ?? [],
     preview: [],
@@ -714,6 +770,7 @@ function renderRunAction() {
 function showControls() {
   const run = state.run;
   $('time-goal-picker').hidden = Boolean(run);
+  if (run) $('time-goal-picker').open = false;
   $('routes-panel').hidden = Boolean(run);
   $('time-goal-cue').hidden = !run?.halfway;
   $('run-pause').hidden = !run || Boolean(run.finalized || run.limit);
@@ -1103,6 +1160,7 @@ function navigate(section) {
   if (view === 'inicio') {
     renderRouteOptions();
     if (state.showCommunityZones) void refreshCommunityZones();
+    void refreshPublicRoutes();
   } else if (view === 'ranking') {
     void refreshClub();
   } else if (view === 'estadisticas') { renderStats();renderRouteOptions(); }
@@ -1288,6 +1346,7 @@ function startRun(route=null) {
   const run = state.run = {
     id:crypto.randomUUID(), client_run_id:uuidV4(), mode:state.mode, raw:[], fixAfter:Date.now(), near:false,
     routeId:route?.id ?? null,
+    suggestedRoute:route,
     goalMinutes:[15,25,40].includes(Number($('time-goal').value)) ? Number($('time-goal').value) : 0,
     points: [], length: 0, left: false, timer: null,
     started: performance.now(), hiddenAt: null, calories: 0,
@@ -1443,10 +1502,6 @@ function setStreets(enabled) {
   showControls();
 }
 $('basemap').addEventListener('click',() => setStreets(!preferences.streets));
-$('time-goal').addEventListener('change',()=>{
-  if(!suggestions($('time-goal').value).some(route=>route.id===routeUI.id))routeUI.id=null;
-  renderRouteOptions();drawMap();
-});
 $('routes-toggle').addEventListener('click',()=>{
   routeUI.visible=!routeUI.visible;
   try {localStorage.setItem('raztro-layer-routes',routeUI.visible?'on':'off');} catch {}
@@ -1561,6 +1616,8 @@ restoreDraft();
 map.setMode(state.mode,preferences.follow);
 map.setStreets(preferences.streets && navigator.onLine);
 map.onViewportChange = () => {
+  clearTimeout(publicRouteTimer);
+  publicRouteTimer=setTimeout(()=>void refreshPublicRoutes(),650);
   if (!state.showCommunityZones) return;
   clearTimeout(communityRefreshTimer);
   communityRefreshTimer = setTimeout(() => void refreshCommunityZones(),650);
@@ -1572,6 +1629,7 @@ void watchSharedZones(() => {
 if (new URLSearchParams(location.hash.slice(1)).has('access_token')) window.history.replaceState(null,'','#perfil');
 navigate(window.location.hash.slice(1));
 void refreshCommunityZones(true);
+void refreshPublicRoutes(true);
 void refreshMyPublishedZones();
 showControls();
 showMetrics();
@@ -1671,12 +1729,84 @@ function restoreDraft() {
   if (!$('resume-run-modal').open) $('resume-run-modal').showModal();
 }
 
+function configureCommunityShare(run) {
+  const group=$('community-share'), preview=$('community-preview'), publish=$('community-publish');
+  const retract=$('community-retract'), status=$('community-share-status'), shape=$('community-preview-shape');
+  group.hidden=!publicRouteState.available || !isAuthenticated() || run.mode!=='gps' || !run.points?.length
+    || !history.runs.some(record=>record.id===run.id && record.user_id===owner);
+  group.open=false;
+  preview.hidden=false;
+  preview.disabled=false;
+  publish.hidden=true;
+  retract.hidden=true;
+  shape.setAttribute('hidden','');
+  status.textContent='';
+  if(group.hidden)return;
+  const shareOwner=owner, api=communityRouteApi(shareOwner);
+  const stillCurrent=()=>owner===shareOwner && isAuthenticated() && state.last===run && $('finish-summary').open;
+  async function refreshMine() {
+    const mine=await api.mine();
+    if(!stillCurrent())return;
+    const shared=mine.some(item=>item.runId===run.id);
+    retract.hidden=!shared;
+    preview.hidden=shared;
+    if(shared)status.textContent='Este tramo está publicado. Puedes retirarlo sin borrar tu carrera.';
+  }
+  group.ontoggle=()=>{if(group.open && stillCurrent())void refreshMine().catch(()=>{});};
+  preview.onclick=async()=>{
+    if(!stillCurrent())return;
+    preview.disabled=true; publish.hidden=true; shape.setAttribute('hidden','');
+    status.textContent='Preparando el tramo público…';
+    try {
+      if (history.runs.find(record=>record.id===run.id)?.pending && !(await synchronize())) {
+        throw new Error('Sincroniza esta carrera antes de compartirla.');
+      }
+      if(!stillCurrent())return;
+      const track=await api.preview(run.id);
+      if(!stillCurrent())return;
+      const pts=track?.points ?? [];
+      if(pts.length<3)throw new Error('No queda un tramo continuo apto para compartir.');
+      const x=pts.map(p=>p.lon*Math.cos(pts[0].lat*Math.PI/180)), y=pts.map(p=>p.lat);
+      const x0=Math.min(...x), y0=Math.min(...y);
+      const dx=Math.max(...x)-x0, dy=Math.max(...y)-y0;
+      const scale=Math.min(210/Math.max(dx,1e-8),90/Math.max(dy,1e-8));
+      shape.querySelector('polyline').setAttribute('points',pts.map((_,i)=>
+        [120+(x[i]-x0-dx/2)*scale,60-(y[i]-y0-dy/2)*scale].map(v=>v.toFixed(2)).join(',')
+      ).join(' '));
+      shape.removeAttribute('hidden'); publish.hidden=false;
+      status.textContent='Tramo que se publicará: '+formatDistance(track.length)+'. Tu carrera completa seguirá privada.';
+    } catch(error) { if(stillCurrent())status.textContent=authFeedback(error); }
+    finally { if(stillCurrent())preview.disabled=false; }
+  };
+  publish.onclick=async()=>{
+    if(!stillCurrent() || publish.hidden || publish.disabled)return;
+    publish.disabled=true; preview.disabled=true;
+    try {
+      await api.publish(run.id);
+      if(stillCurrent()){publish.hidden=true;shape.setAttribute('hidden','');await refreshMine();}
+      void refreshPublicRoutes(true);
+    } catch(error) { if(stillCurrent())status.textContent=authFeedback(error); }
+    finally {publish.disabled=false; if(stillCurrent())preview.disabled=false;}
+  };
+  retract.onclick=async()=>{
+    if(!stillCurrent())return;
+    retract.disabled=true;
+    try {
+      await api.retract(run.id);
+      if(stillCurrent()){retract.hidden=true;preview.hidden=false;status.textContent='Ruta retirada. La carrera sigue en tu historial.';}
+      void refreshPublicRoutes(true);
+    } catch(error) { if(stillCurrent())status.textContent=authFeedback(error); }
+    finally {retract.disabled=false;}
+  };
+}
+
 function showSummary(run) {
   if (document.visibilityState!=='visible') return;
   const dialog=$('finish-summary');
   $('finish-save-state').textContent=run.savedMessage;
   $('finish-gap').hidden=!run.hasGap;
   offerGpx(run,$('finish-gpx'),$('sticker-status'));
+  configureCommunityShare(run);
   const metrics=[
     ['Distancia',formatDistance(run.length)],['Ritmo promedio',averagePace(run)],
     ['Tiempo',formatClock(run.elapsed)],['Zona conquistada',formatArea(run.zone?.area ?? 0)],
@@ -1789,6 +1919,7 @@ async function synchronize() {
         showTerritory();
         renderHistory();
         renderStats();
+        renderRouteOptions();
       }
       saveHistory();
       renderHistory();
@@ -1866,7 +1997,7 @@ function importGuestRuns() {
   territory={demo:new Territory(history.demo),gps:new Territory(history.gps)};
   saveHistory();
   try { localStorage.setItem(importDecisionKey(owner),'imported'); } catch {}
-  renderHistory(); renderStats(); showTerritory(); renderAccount();
+  renderHistory(); renderStats(); showTerritory(); renderAccount(); renderRouteOptions();
   $('import-runs-modal').close();
   scheduleSync();
 }

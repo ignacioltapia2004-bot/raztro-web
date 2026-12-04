@@ -1,3 +1,4 @@
+import { createCommunityRoutesApi } from './community-routes.js';
 const URL = 'https://rzoaorucysyrivjyzhlh.supabase.co';
 const KEY = 'sb_publishable_hvLjR2Lf4Ln6RYb9lsd84Q__eQ6uF3U';
 let clientPromise;
@@ -173,6 +174,15 @@ export async function shareMark(alias,publish) {
   const {client,user} = await authenticatedClient();
   if (!user.id) throw new Error('Inicia sesión para publicar tu marca.');
   return requireData(await client.rpc('raztro_publish',{p_alias:alias,p_publish:publish}));
+}
+
+export function communityRouteApi(expectedOwner=null) {
+  return createCommunityRoutesApi(async (name,params)=>{
+    const auth = expectedOwner ? await authenticatedClient() : null;
+    if (auth && auth.user.id!==expectedOwner) throw new Error('Cambió la cuenta. Vuelve a abrir el resumen.');
+    const client = auth?.client ?? await database();
+    return requireData(await client.rpc(name,params));
+  });
 }
 
 export async function communityZones(bounds,signal) {

@@ -77,6 +77,17 @@
     <dl class="rule-list" id="finish-metrics"></dl>
     <p class="page-note" id="sticker-status" role="status">En iPhone, toca Guardar en Fotos y luego elige “Guardar imagen” en la hoja para compartir.</p>
     <div class="pwa-actions"><button class="quiet-button" id="finish-view-route" type="button">Ver recorrido</button><button class="quiet-button" id="finish-view-zone" type="button" hidden>Ver zona</button></div>
+    <details id="community-share" class="run-options" hidden>
+      <summary>Compartir como ruta comunitaria</summary>
+      <p class="page-note">Cualquiera con acceso a RAZTRO podrá ver este tramo. Se recorta la zona de inicio y fin y no se publican tu nombre ni la hora. Revisa que no revele un lugar privado.</p>
+      <svg id="community-preview-shape" class="community-preview" viewBox="0 0 240 120" role="img" aria-label="Vista previa del tramo público" hidden><polyline fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></polyline></svg>
+      <p class="page-note" id="community-share-status" role="status"></p>
+      <div class="pwa-actions">
+        <button class="quiet-button" id="community-preview" type="button">Revisar tramo</button>
+        <button class="secondary-button" id="community-publish" type="button" hidden>Publicar este tramo</button>
+        <button class="quiet-button" id="community-retract" type="button" hidden>Retirar ruta publicada</button>
+      </div>
+    </details>
     <div class="pwa-actions"><button class="quiet-button" id="sticker-share" type="button" disabled>Compartir</button><button class="quiet-button" id="finish-gpx" type="button" hidden>Exportar GPX</button><button class="secondary-button" id="finish-close" type="button">Listo</button></div>
   </dialog>
   <dialog id="pocket" aria-label="Modo Bolsillo"><div>
@@ -108,6 +119,7 @@
           <img src="icons/raztro.svg" alt="" width="33" height="33"><span>RAZTRO<span class="brand-dot">.</span></span>
         </a>
         <div class="topbar-tools">
+          <button class="secondary-button" id="pwa-update" type="button" hidden>Actualizar app</button>
           <button class="icon-button install-shortcut" id="install-shortcut" type="button" aria-label="Instalar Raztro" hidden><span data-icon="download"></span></button>
           <a class="icon-button" href="#configuracion" data-nav="configuracion" aria-label="Configuración"><span data-icon="settings"></span></a>
         </div>
@@ -138,13 +150,24 @@
         </section>
 
         <div class="home-actions" aria-label="Acciones de carrera">
-          <button type="button" class="start-button" id="run-button" data-running="false"><span class="start-icon" id="run-icon" data-icon="play"></span><span id="run-label">Correr libre</span></button>
-          <details id="time-goal-picker" class="run-options" open>
-            <summary>Tengo tiempo para una vuelta</summary>
-            <label for="time-goal">Tiempo disponible</label>
-            <select id="time-goal"><option value="0">Sin meta</option><option value="15">15 minutos</option><option value="25">25 minutos</option><option value="40">40 minutos</option></select>
-            <p class="page-note">Te mostramos un aviso a mitad de tiempo. No es navegación ni estima el regreso.</p>
+          <details id="time-goal-picker" class="time-picker">
+            <summary class="time-picker-button">
+              <span class="time-picker-icon" data-icon="history"></span>
+              <span><strong>Elegir tiempo</strong><small id="time-goal-label">15, 25 o 40 minutos</small></span>
+              <span class="time-picker-chevron" data-icon="chevron"></span>
+            </summary>
+            <div class="time-picker-body">
+              <div class="time-pills" role="group" aria-label="Tiempo disponible">
+                <button type="button" data-time="15" aria-pressed="false">15 min</button>
+                <button type="button" data-time="25" aria-pressed="false">25 min</button>
+                <button type="button" data-time="40" aria-pressed="false">40 min</button>
+                <button type="button" data-time="0" aria-pressed="true">Sin meta</button>
+              </div>
+              <input type="hidden" id="time-goal" value="0">
+              <p class="page-note">Filtra las rutas y activa un aviso a mitad de carrera. Tú decides cuándo terminar.</p>
+            </div>
           </details>
+          <button type="button" class="start-button" id="run-button" data-running="false"><span class="start-icon" id="run-icon" data-icon="play"></span><span id="run-label">Correr libre</span></button>
           <button class="secondary-button" id="run-pause" type="button" hidden>Pausar</button>
           <label class="page-note" id="claim-option" hidden><input id="run-claim" type="checkbox"> Reclamar el circuito al guardar</label>
           <p id="time-goal-status" class="page-note" hidden></p>
@@ -152,16 +175,20 @@
           <p class="page-note" id="run-safety-note" role="status">Mantén RAZTRO abierta mientras corres. En iPhone, bloquear la pantalla puede pausar el GPS.</p>
         </div>
         <section class="panel page-panel" id="routes-panel" aria-label="Rutas sugeridas">
-          <div class="panel-top"><h2>Rutas en Temuco</h2><button type="button" class="secondary-button" id="routes-toggle" aria-pressed="true">Rutas</button></div>
+          <div class="panel-top"><h2>Rutas para repetir</h2><button type="button" class="secondary-button" id="routes-toggle" aria-pressed="true">Rutas</button></div>
           <div id="routes-body">
-            <p class="page-note">Opciones ida y vuelta sobre el mismo sendero de Isla Cautín. Trazado de mapa, no verificado en terreno.</p>
+            <p class="page-note">Tus recorridos GPS son privados. Los que más repites aparecen primero.</p>
             <div id="routes-list" class="pwa-actions"></div>
+            <div id="community-routes-panel" hidden>
+              <h3>Compartidas cerca de ti</h3>
+              <p id="community-routes-status" class="page-note"></p>
+              <div id="community-routes-list" class="pwa-actions"></div>
+            </div>
             <p id="route-detail" class="page-note" role="status" hidden></p>
             <div id="route-actions" class="pwa-actions" hidden>
               <button id="route-start" class="secondary-button" type="button">Correr esta ruta</button>
               <button id="route-save" class="quiet-button" type="button" aria-pressed="false">Guardar favorita</button>
             </div>
-            <p class="page-note"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a></p>
           </div>
         </section>
         <div class="inspector">
@@ -293,7 +320,6 @@
           <p class="page-note" id="pwa-cache-status" role="status" hidden></p>
           <div class="pwa-actions">
             <button class="secondary-button" id="pwa-install" type="button" hidden>Instalar app</button>
-            <button class="quiet-button" id="pwa-update" type="button" hidden>Actualizar app</button>
           </div>
           <p class="page-note">Raztro registra con la app abierta. El progreso en la pantalla bloqueada requiere la app nativa.</p>
         </section>
