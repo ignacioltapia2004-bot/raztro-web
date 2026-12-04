@@ -513,10 +513,11 @@ function currentFixAge() {
 
 const routeUI = { id:null, visible:true };
 let catalogHistory, catalogSize=-1, personalCatalog=[];
-const publicRouteState={available:false,items:[],bounds:'',request:0,loadedAt:0};
+const publicRouteState={available:false,status:'loading',visible:true,items:[],bounds:'',request:0,loadedAt:0};
 let publicRouteTimer;
 async function refreshPublicRoutes(force=false) {
-  if(!navigator.onLine || !map.width || !map.height || state.run)return;
+  if (state.run || !map.width || !map.height)return;
+  if (!navigator.onLine) { publicRouteState.status='offline'; renderRouteOptions(); return; }
   const bounds=map.getBounds();
   const key=[bounds.south,bounds.west,bounds.north,bounds.east].map(x=>x.toFixed(3)).join(',');
   if(!force && key===publicRouteState.bounds && Date.now()-publicRouteState.loadedAt<60_000)return;
@@ -527,10 +528,12 @@ async function refreshPublicRoutes(force=false) {
     const items=await communityRouteApi().list(bounds);
     if(request!==publicRouteState.request)return;
     publicRouteState.available=true;
+    publicRouteState.status='ready';
     publicRouteState.items=items;
     if (routeUI.id?.startsWith('community:') && !routeById(routeUI.id) && !state.run) routeUI.id=null;
-  } catch {
+  } catch(error) {
     if(request!==publicRouteState.request)return;
+    publicRouteState.status=error?.code==='COMMUNITY_ROUTES_UNAVAILABLE'?'disabled':'error';
     publicRouteState.available=false;
     publicRouteState.items=[];
   }
@@ -566,6 +569,7 @@ for(const button of timePills) button.addEventListener('click',()=>{
 function setLayersFromStorage() {
   try {
     routeUI.visible = localStorage.getItem('raztro-layer-routes') !== 'off';
+    publicRouteState.visible = localStorage.getItem('raztro-layer-public-routes') !== 'off';
     state.showCommunityZones = localStorage.getItem('raztro-layer-zones') !== 'off';
   } catch {}
 }
@@ -578,6 +582,8 @@ function routeFavorites() {
 function renderRouteOptions() {
   const active=Boolean(state.run);
   $('routes-panel').hidden=active;
+  $('community-routes-panel').hidden=active;
+  $('public-map-shortcut').hidden=active;
   $('routes-body').hidden=!routeUI.visible;
   $('routes-toggle').setAttribute('aria-pressed',String(routeUI.visible));
   $('routes-toggle').textContent=routeUI.visible ? 'Rutas: visibles' : 'Rutas: ocultas';
@@ -593,9 +599,29 @@ function renderRouteOptions() {
     return button;
   };
   list.replaceChildren(...choices.map(routeButton));
-  $('community-routes-panel').hidden=!publicRouteState.available;
-  $('community-routes-list').replaceChildren(...publicRouteChoices().map(routeButton));
-  $('community-routes-status').textContent=publicRouteChoices().length?'Aportes voluntarios. Revisa el acceso antes de salir.':'Por ahora no hay rutas compartidas que coincidan con esta zona y tu tiempo.';
+  const publicChoices=publicRouteChoices();
+  const toggle=$('public-routes-toggle');
+  toggle.hidden=!publicRouteState.available;
+  toggle.setAttribute('aria-pressed',String(publicRouteState.visible));
+  toggle.textContent=publicRouteState.visible?'En el mapa':'Fuera del mapa';
+  $('community-routes-list').replaceChildren(...publicChoices.map((route,index)=>{
+    const button=node('button','public-route-card');
+    button.type='button';
+    button.setAttribute('aria-pressed',String(route.id===routeUI.id));
+    button.append(node('strong','','Ruta pública '+(index+1)), node('small','',formatDistance(route.length)+' · ~'+route.minutes+' min'));
+    button.addEventListener('click',()=>selectRoute(route));
+    return button;
+  }));
+  const messages={
+    loading:'Buscando rutas de la comunidad…',
+    offline:'Conéctate a internet para ver las rutas públicas.',
+    disabled:'Las rutas comunitarias todavía no están habilitadas.',
+    error:'No pudimos cargar las rutas públicas. Vuelve a abrir el mapa para reintentar.',
+    ready:publicChoices.length?'Aportes de corredores. Revisa el acceso antes de salir.':'Aún no hay rutas públicas que coincidan con esta zona y tu tiempo.',
+  };
+  textIfChanged($('community-routes-status'),messages[publicRouteState.status]);
+  const actionHome=$(selected?.community?'public-route-selection':'private-route-selection');
+  if($('route-detail').parentElement!==actionHome) actionHome.append($('route-detail'),$('route-actions'));
   if(!choices.length)list.append(node('p','page-note',routeCatalog().length ? 'Ninguna ruta guardada coincide con ese tiempo. Prueba otra meta o corre libre.' : 'Guarda una carrera GPS continua para poder repetir su recorrido aquí.'));
   $('route-detail').hidden=!selected;
   $('route-actions').hidden=!selected;
@@ -623,8 +649,9 @@ function renderRouteOptions() {
 function selectRoute(route) {
   if(state.run)return;
   routeUI.id=route.id;
-  routeUI.visible=true;
-  try {localStorage.setItem('raztro-layer-routes','on');} catch {}
+  if(route.community) publicRouteState.visible=true;
+  else routeUI.visible=true;
+  try {localStorage.setItem(route.community?'raztro-layer-public-routes':'raztro-layer-routes','on');} catch {}
   state.selected=null;
   renderRouteOptions(); drawMap(); map.showZone(route);
 }
@@ -643,10 +670,10 @@ function drawMap() {
   const age = currentFixAge();
   map.update({
     zones: state.showCommunityZones ? history[state.mode] : state.selected ? history[state.mode].filter(zone=>zone.id===state.selected.id) : [],
-    suggested: routeUI.visible && !state.selected ? (state.run
+    suggested: !state.selected ? (state.run
       ? [state.run.suggestedRoute ?? routeById(state.run.routeId)].filter(Boolean)
       : (routeUI.id && routeById(routeUI.id) ? [routeById(routeUI.id)] : [...matchingRoutes(),...publicRouteChoices()])
-      ).map(route=>({...route,selected:route.id===(state.run?.routeId ?? routeUI.id)})) : [],
+      ).filter(route=>route.community?publicRouteState.visible:routeUI.visible).map(route=>({...route,selected:route.id===(state.run?.routeId ?? routeUI.id)})) : [],
     active: state.run?.points ?? state.last?.points ?? [],
     preview: [],
     runStatus: state.run ? 'running' : state.last ? 'ended' : 'idle',
@@ -772,6 +799,8 @@ function showControls() {
   $('time-goal-picker').hidden = Boolean(run);
   if (run) $('time-goal-picker').open = false;
   $('routes-panel').hidden = Boolean(run);
+  $('community-routes-panel').hidden = Boolean(run);
+  $('public-map-shortcut').hidden = Boolean(run);
   $('time-goal-cue').hidden = !run?.halfway;
   $('run-pause').hidden = !run || Boolean(run.finalized || run.limit);
   $('run-pause').textContent = run?.hiddenAt != null ? 'Reanudar' : 'Pausar';
@@ -1502,8 +1531,20 @@ function setStreets(enabled) {
   showControls();
 }
 $('basemap').addEventListener('click',() => setStreets(!preferences.streets));
+$('public-map-shortcut').addEventListener('click',()=>{
+  $('public-routes-title').focus({preventScroll:true});
+  $('community-routes-panel').scrollIntoView({block:'nearest'});
+  if(!publicRouteState.available)void refreshPublicRoutes(true);
+});
+$('public-routes-toggle').addEventListener('click',()=>{
+  publicRouteState.visible=!publicRouteState.visible;
+  if (!publicRouteState.visible && routeById(routeUI.id)?.community) routeUI.id=null;
+  try {localStorage.setItem('raztro-layer-public-routes',publicRouteState.visible?'on':'off');} catch {}
+  renderRouteOptions();drawMap();
+});
 $('routes-toggle').addEventListener('click',()=>{
   routeUI.visible=!routeUI.visible;
+  if (!routeUI.visible && routeById(routeUI.id)?.source==='personal') routeUI.id=null;
   try {localStorage.setItem('raztro-layer-routes',routeUI.visible?'on':'off');} catch {}
   renderRouteOptions();drawMap();
 });
@@ -2284,6 +2325,6 @@ $('erase-data').onclick=async ()=>{
   } catch (error) { handleAuthFailure(error); notice.textContent='El borrado no se completó. '+authFeedback(error); }
   finally { transition=false; }
 };
-window.addEventListener('online',()=>{ beginAuth(); scheduleSync(); void processZonePublicationQueue(); });
+window.addEventListener('online',()=>{ void refreshPublicRoutes(true); beginAuth(); scheduleSync(); void processZonePublicationQueue(); });
 renderAccount();
 beginAuth();

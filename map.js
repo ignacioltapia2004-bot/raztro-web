@@ -362,13 +362,22 @@ export class GameMap {
       const points = route.points.map(p=>this.position(p));
       if (!points.length) continue;
       ctx.save();
-      ctx.setLineDash(route.selected ? [] : [4,5]);
-      ctx.strokeStyle=route.selected ? '#62dfff' : '#62dfff96';
-      ctx.lineWidth=route.selected ? 4 : 2;
+      const color=route.community ? '#69d6ff' : '#c7adff';
+      if (route.community) {
+        ctx.lineCap='round';
+        ctx.lineJoin='round';
+        ctx.strokeStyle='#162b37';
+        ctx.lineWidth=route.selected ? 9 : 6;
+        line(ctx,points);
+        ctx.stroke();
+      }
+      ctx.setLineDash(route.selected || route.community ? [] : [4,5]);
+      ctx.strokeStyle=color;
+      ctx.lineWidth=route.selected ? 5 : route.community ? 3 : 2;
       line(ctx,points);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle='#62dfff';
+      ctx.fillStyle=color;
       ctx.beginPath();
       ctx.arc(...points[0],5,0,Math.PI*2);
       ctx.fill();

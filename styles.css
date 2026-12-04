@@ -273,3 +273,18 @@ progress::-moz-progress-bar { border-radius: 8px; background: var(--lime); }
 .focus-metrics { margin-top: 10px; }
 
 .community-preview { width: 100%; max-height: 120px; background: var(--raised); border-radius: 8px; color: var(--lime); }
+
+:root { --public-route: #69d6ff; }
+.public-map-shortcut { position: absolute; z-index: 2; left: 13px; bottom: 37px; min-height: 44px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 1px solid var(--public-route); border-radius: 11px; background: #142b38; color: var(--public-route); font: inherit; font-size: .84rem; font-weight: 750; cursor: pointer; }
+.public-map-shortcut svg, .public-routes-icon svg { width: 19px; height: 19px; }
+.public-routes-panel { grid-column: 1; border-color: #397087; background: linear-gradient(135deg,#17323e,#17241f 76%); scroll-margin-top: 16px; }
+.public-routes-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.public-routes-header h2 { color: #eefaff; margin: 0; }
+.public-routes-kicker { color: var(--public-route); letter-spacing: .09em; font: 750 .64rem var(--mono); margin: 0 0 4px; }
+.public-routes-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; color: #092531; background: var(--public-route); }
+.public-routes-toggle { margin-left: auto; min-height: 44px; padding: 0 10px; border: 1px solid #5b93a9; border-radius: 9px; background: transparent; color: var(--public-route); font: inherit; font-size: .78rem; cursor: pointer; }
+.public-routes-toggle[aria-pressed="true"], #public-route-selection .secondary-button { background: var(--public-route); color: #092531; }
+.public-routes-list { display: grid; gap: 7px; }
+.public-route-card { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 8px; text-align: left; color: #f1faff; background: #17303e; border: 1px solid #4a7a90; border-radius: 10px; min-height: 49px; padding: 8px 11px; cursor: pointer; }
+.public-route-card small { color: var(--public-route); font-size: .78rem; }
+.public-route-card:hover, .public-route-card[aria-pressed="true"] { border-color: var(--public-route); background: #214557; }

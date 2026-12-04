@@ -144,6 +144,7 @@
               <button type="button" id="community-zones-toggle" aria-label="Zonas" aria-pressed="true" title="Zonas"><span data-icon="users"></span></button>
             </div>
             <div class="community-legend" id="community-legend"><span class="community-dot"></span><span id="community-status">Zonas de otros corredores</span><button type="button" id="community-retry" class="quiet-button" hidden>Reintentar</button></div>
+            <button type="button" class="public-map-shortcut" id="public-map-shortcut" aria-controls="community-routes-panel"><span data-icon="users"></span><span>Rutas públicas</span></button>
             <div class="map-scale" id="map-scale"><span>200 m</span></div>
             <a id="map-attribution" hidden href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
           </div>
@@ -174,20 +175,27 @@
           <p id="time-goal-cue" class="page-note" role="status" hidden>Vas en la mitad de tu tiempo. Si quieres volver al inicio, considera hacerlo ahora.</p>
           <p class="page-note" id="run-safety-note" role="status">Mantén RAZTRO abierta mientras corres. En iPhone, bloquear la pantalla puede pausar el GPS.</p>
         </div>
+        <section class="panel page-panel public-routes-panel" id="community-routes-panel" aria-labelledby="public-routes-title">
+          <div class="public-routes-header">
+            <span class="public-routes-icon" data-icon="users"></span>
+            <div><p class="public-routes-kicker">COMUNIDAD RAZTRO</p><h2 id="public-routes-title" tabindex="-1">Rutas públicas</h2></div>
+            <button type="button" class="public-routes-toggle" id="public-routes-toggle" aria-label="Rutas públicas en el mapa" aria-pressed="true" hidden>En el mapa</button>
+          </div>
+          <p id="community-routes-status" class="page-note" role="status">Buscando rutas de la comunidad…</p>
+          <div id="community-routes-list" class="public-routes-list"></div>
+          <div id="public-route-selection"></div>
+        </section>
         <section class="panel page-panel" id="routes-panel" aria-label="Rutas sugeridas">
-          <div class="panel-top"><h2>Rutas para repetir</h2><button type="button" class="secondary-button" id="routes-toggle" aria-pressed="true">Rutas</button></div>
+          <div class="panel-top"><h2>Tus rutas privadas</h2><button type="button" class="secondary-button" id="routes-toggle" aria-pressed="true">Rutas</button></div>
           <div id="routes-body">
             <p class="page-note">Tus recorridos GPS son privados. Los que más repites aparecen primero.</p>
             <div id="routes-list" class="pwa-actions"></div>
-            <div id="community-routes-panel" hidden>
-              <h3>Compartidas cerca de ti</h3>
-              <p id="community-routes-status" class="page-note"></p>
-              <div id="community-routes-list" class="pwa-actions"></div>
-            </div>
-            <p id="route-detail" class="page-note" role="status" hidden></p>
-            <div id="route-actions" class="pwa-actions" hidden>
-              <button id="route-start" class="secondary-button" type="button">Correr esta ruta</button>
-              <button id="route-save" class="quiet-button" type="button" aria-pressed="false">Guardar favorita</button>
+            <div id="private-route-selection">
+              <p id="route-detail" class="page-note" role="status" hidden></p>
+              <div id="route-actions" class="pwa-actions" hidden>
+                <button id="route-start" class="secondary-button" type="button">Correr esta ruta</button>
+                <button id="route-save" class="quiet-button" type="button" aria-pressed="false">Guardar favorita</button>
+              </div>
             </div>
           </div>
         </section>
