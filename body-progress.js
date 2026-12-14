@@ -67,6 +67,8 @@ function validBackup(d){
  return d.entries.every(e=>{
   if(!e||typeof e.id!=='string'||ids.has(e.id)||!Object.hasOwn(fields,e.type)||!/^\d{4}-\d{2}-\d{2}$/.test(e.date)||!Number.isFinite(Date.parse(e.date)))return false;
   ids.add(e.id);
+  if(e.notes!=null&&(typeof e.notes!=='string'||e.notes.length>1000))return false;
+  if(e.type==='meal'&&!['Desayuno','Almuerzo','Once','Cena','Snack','Otro'].includes(e.mealType))return false;
   if(e.type==='photo'&&(typeof e.image!=='string'||!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(e.image)||e.image.length>2000000||!['Frente','Perfil','Espalda'].includes(e.pose)))return false;
   return fields[e.type].every(([k,,t,required,min,max])=>e[k]==null?!required:t==='number'?Number.isFinite(e[k])&&e[k]>=min&&e[k]<=max:typeof e[k]==='string'&&e[k].length<=180);
  });
@@ -91,10 +93,17 @@ function draw(root,s){
  s.updateGps=()=>{
   if(!active())return;
   const today=s.data.entries.filter(e=>e.date===s.date),meals=today.filter(e=>e.type==='meal'),gps=gpsRows(s.runs).filter(e=>e.date===s.date);
+  const start=new Date(s.date+'T12:00:00');start.setDate(start.getDate()-6);const from=day(start);
+  const weekly=s.data.entries.filter(e=>e.date>=from&&e.date<=s.date);const weekGps=gpsRows(s.runs).filter(e=>e.date>=from&&e.date<=s.date);
   const total=(key,unit)=>meals.some(e=>Number.isFinite(e[key]))?Math.round(sum(meals,key)*10)/10+' '+unit:'—';
-  summary.replaceChildren(metric('Fuerza',String(today.filter(e=>e.type==='exercise').length)),metric('GPS Raztro',sum(gps,'km').toFixed(2)+' km'),metric('Manual',sum(today.filter(e=>e.type==='run'),'km').toFixed(2)+' km'),metric('Proteína registrada',total('protein','g')),metric('Energía registrada',total('kcal','kcal')),metric('Comidas',String(meals.length)));
+  summary.replaceChildren(metric('Fuerza',String(today.filter(e=>e.type==='exercise').length)),metric('GPS Raztro',sum(gps,'km').toFixed(2)+' km'),metric('Manual',sum(today.filter(e=>e.type==='run'),'km').toFixed(2)+' km'),metric('Proteína registrada',total('protein','g')+(s.data.settings?.proteinGoal?' / '+s.data.settings.proteinGoal+' g':'')),metric('Energía registrada',total('kcal','kcal')),metric('Carbohidratos',total('carbs','g')),metric('Grasas',total('fat','g')),metric('Comidas',String(meals.length)),metric('GPS · 7 días',sum(weekGps,'km').toFixed(2)+' km'),metric('Fuerza · 7 días',String(new Set(weekly.filter(e=>e.type==='exercise').map(e=>e.date)).size)+' días'));
  };
  s.updateGps();
+ const personal=card('Mi objetivo');const goalForm=el('form',null,'stack-form bj-form');
+ const goal=input('Objetivo personal','goal');goal.querySelector('input').value=typeof data.settings?.goal==='string'?data.settings.goal:'Ganar fuerza y mejorar mi composición corporal';
+ const pGoal=input('Objetivo de proteína (g/día, opcional)','proteinGoal','number',false,1,500);pGoal.querySelector('input').value=data.settings?.proteinGoal??'';
+ const strengthGoal=input('Días de fuerza por semana (opcional)','strengthGoal','number',false,1,7);strengthGoal.querySelector('input').value=data.settings?.strengthGoal??'';
+ const goalSave=el('button','Guardar objetivos','secondary-button');goalSave.type='submit';goalForm.append(goal,pGoal,strengthGoal,goalSave);goalForm.onsubmit=e=>{e.preventDefault();const values=new FormData(goalForm);void persist({...s.data,settings:{...s.data.settings,goal:String(values.get('goal')).trim(),proteinGoal:values.get('proteinGoal')?Number(values.get('proteinGoal')):null,strengthGoal:values.get('strengthGoal')?Number(values.get('strengthGoal')):null}});};personal.append(goalForm);root.append(personal);
  const train=card('Rutina sin impacto');const schedule=plan[new Date(s.date+'T12:00:00').getDay()]||plan[0];train.append(el('p',schedule[0]+' · '+schedule[1]),el('p','Sesiones orientativas. Descansa si hay dolor; no fuerces el trote ni entrenes una zona lesionada.','page-note'));
  for(const name of schedule[2]){const done=data.entries.some(e=>e.type==='exercise'&&e.date===s.date&&e.name===name);const b=button((done?'✓ ':'+ ')+name,()=>{if(done)return;s.type='exercise';draw(root,s);root.querySelector('[name=name]').value=name;root.querySelector('.bj-form').scrollIntoView({block:'start'});});b.disabled=done;train.append(b);}
  root.append(train);
@@ -139,8 +148,8 @@ function draw(root,s){
   const values=fields[e.type].filter(([k])=>k!=='name'&&e[k]!=null).map(([k,l])=>l+': '+e[k]);if(e.notes)values.push(e.notes);text.append(el('small',values.join(' · '),'page-note'));
   line.append(text,button('Eliminar',()=>{if(confirm('¿Eliminar este registro privado?'))void persist({...s.data,entries:s.data.entries.filter(r=>r.id!==e.id)});}));list.append(line);
  }if(!list.childElementCount)list.append(el('p','No hay registros privados para esta fecha.','page-note'));log.append(list);root.append(log);
- const backup=card('Tus datos');backup.append(el('p','La copia incluye fotos y datos personales sin cifrar. Guárdala en un lugar seguro. El navegador puede borrar datos locales; no hay sincronización de este diario entre equipos.','page-note'),button('Exportar copia JSON',()=>download(s.data)));
- const imp=input('Restaurar copia JSON','backup','file');imp.querySelector('input').accept='.json,application/json';imp.onchange=async()=>{try{const file=imp.querySelector('input').files[0];if(!file||file.size>100*1024*1024)throw Error('Archivo no válido o demasiado grande.');const incoming=JSON.parse(await file.text());if(!validBackup(incoming))throw Error('Copia no válida.');if(active()&&confirm('¿Reemplazar el diario local por esta copia?'))await persist({version:1,entries:incoming.entries,settings:{interval:[14,28,42,56].includes(incoming.settings?.interval)?incoming.settings.interval:28}});}catch(e){if(active())status.textContent=e.message;}};backup.append(imp,button('Borrar diario local',()=>{if(confirm('¿Eliminar todas las comidas, medidas, ejercicios y fotos locales?'))void persist(empty());}));root.append(backup);
+ const backup=card('Tus datos');backup.append(el('p','Este diario usa almacenamiento privado por cuenta dentro del navegador, no es un sistema de cifrado ni una copia en la nube.','page-note'));backup.append(el('p','La copia incluye fotos y datos personales sin cifrar. Guárdala en un lugar seguro. El navegador puede borrar datos locales; no hay sincronización de este diario entre equipos.','page-note'),button('Exportar copia JSON',()=>download(s.data)));
+ const imp=input('Restaurar copia JSON','backup','file');imp.querySelector('input').accept='.json,application/json';imp.onchange=async()=>{try{const file=imp.querySelector('input').files[0];if(!file||file.size>100*1024*1024)throw Error('Archivo no válido o demasiado grande.');const incoming=JSON.parse(await file.text());if(!validBackup(incoming))throw Error('Copia no válida.');if(active()&&confirm('¿Reemplazar el diario local por esta copia?'))await persist({version:1,entries:incoming.entries,settings:{interval:[14,28,42,56].includes(incoming.settings?.interval)?incoming.settings.interval:28,goal:typeof incoming.settings?.goal==='string'?incoming.settings.goal.slice(0,180):'',proteinGoal:Number.isFinite(incoming.settings?.proteinGoal)&&incoming.settings.proteinGoal>=1&&incoming.settings.proteinGoal<=500?incoming.settings.proteinGoal:null,strengthGoal:Number.isFinite(incoming.settings?.strengthGoal)&&incoming.settings.strengthGoal>=1&&incoming.settings.strengthGoal<=7?incoming.settings.strengthGoal:null}});}catch(e){if(active())status.textContent=e.message;}};backup.append(imp,button('Borrar diario local',()=>{if(confirm('¿Eliminar todas las comidas, medidas, ejercicios y fotos locales?'))void persist(empty());}));root.append(backup);
 }
 export function renderBodyJournal(root,{owner,runs}){
  if(!root)return;
