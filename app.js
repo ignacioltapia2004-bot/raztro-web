@@ -1,3 +1,4 @@
+import { renderBodyJournal, eraseBodyJournal } from './body-progress.js';
 import { recordedRoutes, suggestions } from './routes.js';
 import { buildGpx } from './gpx.js';
 import { sessionAccount, watchAuth, changeAccount, signInWithProvider, requestPasswordReset, updatePassword, rankRows, ownMark, shareMark, syncRuns, eraseCloud, deleteOwnAccount, communityZones as fetchCommunityZones, myPublishedZoneIds, watchSharedZones, publishZone, communityRouteApi } from './cloud.js';
@@ -345,12 +346,13 @@ function renderRank() {
 }
 
 const pageTitles = {
+  recomposicion: 'Mi evolución',
   inicio: 'Correr', estadisticas: 'Progreso', ranking: 'Ranking',
   historial: 'Historial', perfil: 'Perfil', configuracion: 'Configuración',
 };
 const viewNodes = [...document.querySelectorAll('[data-view]')];
 const navLinks = [...document.querySelectorAll('[data-nav]')];
-const navParent = { historial: 'estadisticas', configuracion: 'perfil' };
+const navParent = { historial: 'estadisticas', configuracion: 'perfil', recomposicion: 'estadisticas' };
 
 function isAuthenticated() { return Boolean(authUser?.id && owner === authUser.id && !authExpired); }
 
@@ -1056,7 +1058,12 @@ function renderHistory() {
   $('zone-list').replaceChildren(...(zones.length ? zones : [node('p','empty-state','Aún no tienes zonas conquistadas.')]));
 }
 
+function renderBodyProgress() {
+  renderBodyJournal($('body-progress'), {owner:isAuthenticated()?owner:null,runs:history.runs});
+}
+
 function renderStats() {
+  if (state.view==='recomposicion') renderBodyProgress();
   const activities = history.runs.filter(run => run.mode === state.mode);
   const distanceTotal = activities.reduce((sum,run) => sum+run.length,0);
   const duration = activities.reduce((sum,run) => sum+run.elapsed,0);
@@ -1186,6 +1193,7 @@ function navigate(section) {
     if (link.dataset.nav === activeTab) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
+  if (view === 'recomposicion') renderBodyProgress();
   if (view === 'inicio') {
     renderRouteOptions();
     if (state.showCommunityZones) void refreshCommunityZones();
@@ -1896,6 +1904,7 @@ function profileData(settings) {
 }
 
 function renderAccount() {
+  if (state.view==='recomposicion' || !isAuthenticated()) renderBodyProgress();
   const active=isAuthenticated();
   $('account-state-label').textContent=active?'Sesión activa':authExpired?'Sesión caducada':'Modo local';
   $('account-state-label').dataset.tone=active?'good':authExpired?'warn':'idle';
@@ -2297,7 +2306,9 @@ $('account-delete').onclick=async()=>{
   if (!confirm('Confirmación final: elimina también las carreras y el perfil asociados a esta cuenta. ¿Eliminar mi cuenta?')) return;
   transition=true;
   try {
+    const journalOwner=owner;
     await deleteOwnAccount();
+    await eraseBodyJournal(journalOwner);
     for (let index=localStorage.length-1;index>=0;index--) {
       const key=localStorage.key(index);
       if (key && (key.startsWith('raztro-') || key===GUEST_STORE || key===GUEST_SETTINGS || key===DRAFT_KEY || key.startsWith(DRAFT_KEY+':')))
@@ -2319,6 +2330,7 @@ $('erase-data').onclick=async ()=>{
   transition=true;
   try {
     if (isAuthenticated()) await eraseCloud();
+    await eraseBodyJournal(owner);
     for (const key of [STORE_KEY,SETTINGS_KEY,draftKey(),PRIVACY_KEY,'raztro-route-favorites:'+(owner ?? 'guest')])
       localStorage.removeItem(key);
     location.reload();
