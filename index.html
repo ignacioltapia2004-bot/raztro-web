@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Raztro">
-  <meta name="description" content="Corre libre, guarda tu progreso y reclama territorios solo cuando quieras.">
+  <meta name="description" content="Entrena, come, recupera y conquista con Raztro.">
   <title>Raztro</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/raztro.svg" type="image/svg+xml">
@@ -96,15 +96,18 @@
   </div></dialog>
   <div class="workspace">
     <aside class="sidebar" aria-label="Navegación de escritorio">
-      <a class="wordmark" href="#inicio" aria-label="Raztro, inicio">
+      <a class="wordmark" href="#hoy" aria-label="Raztro, inicio">
         <img src="icons/raztro.svg" alt="" width="38" height="38"><span>RAZTRO<span class="brand-dot">.</span></span>
       </a>
       <nav class="side-nav" aria-label="Secciones">
-        <a href="#inicio" data-nav="inicio"><span data-icon="activity"></span><span>Correr</span></a>
-        <a href="#estadisticas" data-nav="estadisticas"><span data-icon="chart"></span><span>Progreso</span></a>
-        <a href="#ranking" data-nav="ranking"><span data-icon="trophy"></span><span>Ranking</span></a>
-        <a href="#perfil" data-nav="perfil"><span data-icon="user"></span><span>Perfil</span></a>
-      </nav>
+<a href="#hoy" data-nav="hoy"><span data-icon="home"></span><span>Hoy</span></a>
+<a href="#inicio" data-nav="inicio"><span data-icon="activity"></span><span>Mapa</span></a>
+<a href="#entrenar" data-nav="entrenar"><span data-icon="activity"></span><span>Entrenar</span></a>
+<a href="#comidas" data-nav="comidas"><span data-icon="calendar"></span><span>Comidas</span></a>
+<a href="#recomposicion" data-nav="recomposicion"><span data-icon="chart"></span><span>Progreso</span></a>
+<a href="#ranking" data-nav="ranking"><span data-icon="trophy"></span><span>Ranking</span></a>
+<a href="#perfil" data-nav="perfil"><span data-icon="user"></span><span>Perfil</span></a>
+</nav>
       <div class="sidebar-bottom">
         <a class="account" href="#perfil" aria-label="Abrir perfil">
           <span class="avatar" id="profile-avatar" aria-hidden="true">TÚ</span>
@@ -115,7 +118,7 @@
 
     <main class="main">
       <header class="topbar">
-        <a class="mobile-brand wordmark" href="#inicio" aria-label="Raztro, inicio">
+        <a class="mobile-brand wordmark" href="#hoy" aria-label="Raztro, inicio">
           <img src="icons/raztro.svg" alt="" width="33" height="33"><span>RAZTRO<span class="brand-dot">.</span></span>
         </a>
         <div class="topbar-tools">
@@ -126,7 +129,7 @@
       </header>
 
       <p class="connection-status" id="connection-status" role="status" hidden>Sin conexión. Tus carreras se guardan en este dispositivo.</p>
-      <h1 id="page-title">Tu vuelta</h1>
+      <h1 id="page-title">Hoy</h1>
 
       <section class="home" data-view="inicio" aria-labelledby="page-title">
         <section class="map-card" aria-label="Mapa de actividad">
@@ -247,13 +250,12 @@
           <div id="week-chart" class="week-chart"></div>
         </section>
         <div class="shortcut-list" aria-label="Más de tu progreso">
-          <a class="shortcut-row" href="#recomposicion"><span data-icon="activity"></span><span><strong>Mi evolución</strong><small>Diario corporal privado · beta</small></span><span data-icon="chevron"></span></a>
+          <a class="shortcut-row" href="#recomposicion"><span data-icon="activity"></span><span><strong>Mi evolución</strong><small>Nutrición, fuerza y evolución corporal</small></span><span data-icon="chevron"></span></a>
           <a class="shortcut-row" href="#historial"><span data-icon="history"></span><span><strong>Historial y zonas</strong><small>Revisa tus carreras y territorios</small></span><span data-icon="chevron"></span></a>
         </div>
       </section>
 
       <section class="page" data-view="recomposicion" aria-labelledby="page-title" hidden>
-        <a class="quiet-button" href="#estadisticas">← Volver a Progreso</a>
         <div id="body-progress"></div>
       </section>
       <section class="page" data-view="ranking" aria-labelledby="page-title" hidden>
@@ -374,11 +376,12 @@
       <footer class="dock">
         <p class="dock-gps" id="dock-gps" role="status" hidden></p>
         <nav class="dock-nav" aria-label="Navegación principal">
-          <a class="dock-tab" href="#inicio" data-nav="inicio" aria-current="page"><span data-icon="activity"></span><span>Correr</span></a>
-          <a class="dock-tab" href="#estadisticas" data-nav="estadisticas"><span data-icon="chart"></span><span>Progreso</span></a>
-          <a class="dock-tab" href="#ranking" data-nav="ranking"><span data-icon="trophy"></span><span>Ranking</span></a>
-          <a class="dock-tab" href="#perfil" data-nav="perfil"><span data-icon="user"></span><span>Perfil</span></a>
-        </nav>
+<a class="dock-tab" href="#hoy" data-nav="hoy"><span data-icon="home"></span><span>Hoy</span></a>
+<a class="dock-tab" href="#inicio" data-nav="inicio"><span data-icon="activity"></span><span>Mapa</span></a>
+<a class="dock-tab" href="#entrenar" data-nav="entrenar"><span data-icon="activity"></span><span>Entrenar</span></a>
+<a class="dock-tab" href="#comidas" data-nav="comidas"><span data-icon="calendar"></span><span>Comidas</span></a>
+<a class="dock-tab" href="#recomposicion" data-nav="recomposicion"><span data-icon="chart"></span><span>Progreso</span></a>
+</nav>
       </footer>
     </main>
   </div>
