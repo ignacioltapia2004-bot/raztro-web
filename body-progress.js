@@ -114,9 +114,24 @@ function draw(root,s){
   coachContent.replaceChildren(el('p','NIVEL '+(1+Math.floor(xp/300))+' · '+xp+' XP','bj-kicker'),el('h3',advice),el('p','+'+dayXp+' XP en esta fecha. La constancia importa más que las calorías.','page-note'));
   const bar=el('progress');bar.max=300;bar.value=xp%300;bar.setAttribute('aria-label','Experiencia hacia el siguiente nivel');coachContent.append(bar);
   const quick=el('div',null,'bj-quick');quick.append(link('Entrenar','#entrenar',true),link('Registrar comida','#comidas'),link('Correr / conquistar','#inicio'),link('Check-in / fotos','#recomposicion'),link('Ranking territorial','#ranking'),link('Mi perfil','#perfil'));coachContent.append(quick);
-  const fuel=el('p',energy.label,'page-note');coachContent.append(fuel);
+  const fuel=el('p',energy.label,'page-note');coachContent.append(fuel,el('p','Los registros corporales y de nutrición son locales, no se comparten en el ranking.','page-note'));
   const total=(key,unit)=>meals.some(e=>Number.isFinite(e[key]))?Math.round(sum(meals,key)*10)/10+' '+unit:'—';
-  summary.replaceChildren(metric('Pasos',steps==null?'—':String(steps)),metric('Calorías activas',energy.value==null?'—':energy.value+' kcal'),metric('Running total',totalKm.toFixed(2)+' km'),metric('Fuerza',String(today.filter(e=>e.type==='exercise').length)),metric('GPS Raztro',sum(gps,'km').toFixed(2)+' km'),metric('Manual',sum(today.filter(e=>e.type==='run'),'km').toFixed(2)+' km'),metric('Proteína registrada',total('protein','g')+(s.data.settings?.proteinGoal?' / '+s.data.settings.proteinGoal+' g':'')),metric('Energía registrada',total('kcal','kcal')+(s.data.settings?.calorieGoal?' / '+s.data.settings.calorieGoal+' kcal':'')),metric('Carbohidratos',total('carbs','g')),metric('Grasas',total('fat','g')),metric('Comidas',String(meals.length)),metric('GPS · 7 días',sum(weekGps,'km').toFixed(2)+' km'),metric('Fuerza · 7 días',String(new Set(weekly.filter(e=>e.type==='exercise').map(e=>e.date)).size)+' días'));
+  const walkKm=latest(x.checks,'walkKm'),walkMin=latest(x.checks,'walkMinutes');
+  const weight=latest([...s.data.entries].filter(e=>e.type==='checkin'&&e.date<=s.date).sort((a,b)=>a.date.localeCompare(b.date)),'weight')||s.weight;
+  const walkingEstimate=Number.isFinite(weight)&&weight>0&&walkMin>0?Math.round(2.3*3.5*weight/200*walkMin):null;
+  const workoutEstimate=Number.isFinite(weight)&&weight>0&&sum(x.exercise,'minutes')>0?Math.round(2.5*3.5*weight/200*sum(x.exercise,'minutes')):null;
+  const values={
+   steps:['Pasos',steps==null?'—':String(steps)],active:['Calorías activas',energy.value==null?'—':energy.value+' kcal'],
+   run:['Running total',totalKm.toFixed(2)+' km'],gps:['GPS Raztro',sum(gps,'km').toFixed(2)+' km'],manual:['Running manual',sum(x.manual,'km').toFixed(2)+' km'],
+   walk:['Caminata manual',walkKm==null?'—':walkKm.toFixed(2)+' km'],walkKcal:['Caminata manual · est.',walkingEstimate==null?'—':walkingEstimate+' kcal'],
+   strength:['Ejercicios registrados',String(x.exercise.length)],strengthKcal:['Fuerza · est.',workoutEstimate==null?'—':workoutEstimate+' kcal'],
+   intake:['Energía registrada',total('kcal','kcal')+(s.data.settings?.calorieGoal?' / '+s.data.settings.calorieGoal+' kcal':'')],
+   protein:['Proteína registrada',total('protein','g')+(s.data.settings?.proteinGoal?' / '+s.data.settings.proteinGoal+' g':'')],
+   carbs:['Carbohidratos',total('carbs','g')],fat:['Grasas',total('fat','g')],meals:['Comidas',String(meals.length)],
+   gpsWeek:['GPS · 7 días',sum(weekGps,'km').toFixed(2)+' km'],strengthWeek:['Fuerza · 7 días',String(new Set(weekly.filter(e=>e.type==='exercise').map(e=>e.date)).size)+' días']
+  };
+  const cards={hoy:['steps','active','run','strength','intake','protein'],entrenar:['strength','strengthKcal','run','walk','walkKcal','active'],comidas:['intake','protein','carbs','fat','meals'],recomposicion:Object.keys(values)};
+  summary.replaceChildren(...(cards[s.view]||cards.hoy).map(k=>metric(...values[k])));
  };
  s.updateGps();
  const personal=card('Mi objetivo');const goalForm=el('form',null,'stack-form bj-form');
@@ -179,8 +194,8 @@ function draw(root,s){
  const healthStatus=el('p','','page-note');healthStatus.setAttribute('role','status');const healthFile=input('Importar resumen diario','health','file');healthFile.querySelector('input').accept='.json,application/json';
  healthFile.onchange=async()=>{try{const file=healthFile.querySelector('input').files[0];if(!file||file.size>100000)throw Error('Archivo no válido.');const v=JSON.parse(await file.text());if(!v||typeof v.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v.date)||!Number.isFinite(Date.parse(v.date))||day(new Date(v.date+'T12:00:00'))!==v.date||v.date>day())throw Error('Fecha no válida.');const row={id:crypto.randomUUID(),type:'checkin',date:v.date,source:'health-summary',notes:'Resumen importado desde archivo'};for(const [k,max] of [['steps',200000],['activeKcal',10000],['sleep',24]])if(v[k]!=null){if(!Number.isFinite(v[k])||v[k]<0||v[k]>max)throw Error('Valor no válido: '+k);row[k]=v[k];}if(!['steps','activeKcal','sleep'].some(k=>row[k]!=null))throw Error('No hay valores para importar.');if(!active())return;s.date=v.date;const entries=s.data.entries.filter(e=>!(e.type==='checkin'&&e.source==='health-summary'&&e.date===v.date));if(!await persist({...s.data,entries:[...entries,row]}))healthStatus.textContent='No se pudo importar.';}catch(e){healthStatus.textContent=e.message;}};
  health.append(healthFile,healthStatus,link('Ingresar manualmente','#recomposicion'));root.append(health);
- if(s.view==='hoy'){for(const c of [personal,train,entry,progress,log,backup])c.remove();}
- if(s.view==='entrenar'){for(const c of [coach,personal,progress,backup,health])c.remove();}
+ if(s.view==='hoy'){controls.before(coach);for(const c of [personal,train,entry,progress,log,backup])c.remove();}
+ if(s.view==='entrenar'){train.append(link('Abrir carrera GPS','#inicio'));for(const c of [coach,personal,progress,backup,health])c.remove();}
  if(s.view==='comidas'){for(const c of [coach,personal,train,progress,backup,health])c.remove();}
  if(s.view==='recomposicion'){for(const c of [coach,train,health])c.remove();root.prepend(link('Estadísticas GPS','#estadisticas'));}
  if(s.view==='entrenar'||s.view==='comidas'){for(const line of [...list.children]){if(line.dataset.kind&&!(s.view==='entrenar'?['exercise','run']:['meal']).includes(line.dataset.kind))line.remove();}if(!list.childElementCount)list.append(el('p','Aún no hay registros de esta categoría.','page-note'));}
