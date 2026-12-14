@@ -346,13 +346,14 @@ function renderRank() {
 }
 
 const pageTitles = {
-  recomposicion: 'Mi evolución',
+  hoy: 'Hoy', entrenar: 'Entrenar', comidas: 'Comidas', recomposicion: 'Mi evolución',
   inicio: 'Correr', estadisticas: 'Progreso', ranking: 'Ranking',
   historial: 'Historial', perfil: 'Perfil', configuracion: 'Configuración',
 };
 const viewNodes = [...document.querySelectorAll('[data-view]')];
 const navLinks = [...document.querySelectorAll('[data-nav]')];
-const navParent = { historial: 'estadisticas', configuracion: 'perfil', recomposicion: 'estadisticas' };
+const journalViews = new Set(['hoy','entrenar','comidas','recomposicion']);
+const navParent = { historial: 'recomposicion', estadisticas: 'recomposicion', configuracion: 'perfil' };
 
 function isAuthenticated() { return Boolean(authUser?.id && owner === authUser.id && !authExpired); }
 
@@ -1059,11 +1060,11 @@ function renderHistory() {
 }
 
 function renderBodyProgress() {
-  renderBodyJournal($('body-progress'), {owner:isAuthenticated()?owner:null,runs:history.runs});
+  renderBodyJournal($('body-progress'), {owner:isAuthenticated()?owner:null,runs:history.runs,view:journalViews.has(state.view)?state.view:'hoy',weight:preferences.weight});
 }
 
 function renderStats() {
-  if (state.view==='recomposicion') renderBodyProgress();
+  if (journalViews.has(state.view)) renderBodyProgress();
   const activities = history.runs.filter(run => run.mode === state.mode);
   const distanceTotal = activities.reduce((sum,run) => sum+run.length,0);
   const duration = activities.reduce((sum,run) => sum+run.elapsed,0);
@@ -1182,18 +1183,18 @@ async function syncWakeLock() {
 }
 
 function navigate(section) {
-  const view = Object.hasOwn(pageTitles,section) ? section : 'inicio';
+  const view = Object.hasOwn(pageTitles,section) ? section : 'hoy';
   if (state.view === view) return;
   state.view = view;
   renderDockGps();
   $('page-title').textContent = pageTitles[view];
-  for (const panel of viewNodes) panel.hidden = panel.dataset.view !== view;
+  for (const panel of viewNodes) panel.hidden = panel.dataset.view !== (journalViews.has(view)?'recomposicion':view);
   const activeTab = navParent[view] ?? view;
   for (const link of navLinks) {
     if (link.dataset.nav === activeTab) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   }
-  if (view === 'recomposicion') renderBodyProgress();
+  if (journalViews.has(view)) renderBodyProgress();
   if (view === 'inicio') {
     renderRouteOptions();
     if (state.showCommunityZones) void refreshCommunityZones();
@@ -1904,7 +1905,7 @@ function profileData(settings) {
 }
 
 function renderAccount() {
-  if (state.view==='recomposicion' || !isAuthenticated()) renderBodyProgress();
+  if (journalViews.has(state.view) || !isAuthenticated()) renderBodyProgress();
   const active=isAuthenticated();
   $('account-state-label').textContent=active?'Sesión activa':authExpired?'Sesión caducada':'Modo local';
   $('account-state-label').dataset.tone=active?'good':authExpired?'warn':'idle';
